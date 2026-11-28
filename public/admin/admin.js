@@ -200,6 +200,7 @@
     const ids = {
       "Live stream": "live-stream",
       "Emergency video": "emergency-video",
+      "Secondary video": "secondary-video",
       "Event & timing": "event-timing",
       "Advertisements": "advertisements",
       "Teams": "teams",
@@ -298,6 +299,45 @@
       } catch (error) { toast(error.message, true); }
     });
     block.append(type.wrap, urlGrid, uploadGrid, videoPreview.box, save);
+    panel.append(block);
+  }
+
+  function renderSecondaryVideo() {
+    const config = state.secondaryVideo || { type: "youtube", enabled: false, url: "", videoPath: "" };
+    const block = card("Secondary video", "Manage the bottom-right player independently of the live stream and emergency override.");
+    const enabled = toggle("Show on public dashboard", config.enabled);
+    const type = selectField("Video source", config.type, [["youtube", "YouTube link"], ["upload", "Uploaded MP4"]]);
+    const url = field("YouTube video link", config.url || "", "url");
+    const videoPath = field("Uploaded MP4 path", config.videoPath || "");
+    const urlGrid = makeGrid(url);
+    const uploadGrid = makeGrid(videoPath);
+    const videoPreview = preview(config.type, config.type === "upload" ? config.videoPath : config.url);
+    addFilePicker(uploadGrid, "Upload MP4 (maximum 50 MB)", "video/mp4,.mp4", "/api/admin/upload/video", videoPath.input);
+    const updateSourceVisibility = () => {
+      urlGrid.hidden = type.input.value !== "youtube";
+      uploadGrid.hidden = type.input.value !== "upload";
+      videoPreview.update(type.input.value, type.input.value === "upload" ? videoPath.input.value : url.input.value);
+    };
+    type.input.addEventListener("change", updateSourceVisibility);
+    url.input.addEventListener("input", updateSourceVisibility);
+    videoPath.input.addEventListener("input", updateSourceVisibility);
+    updateSourceVisibility();
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn primary";
+    save.textContent = "Save secondary video";
+    save.addEventListener("click", async () => {
+      try {
+        state = await api("PUT", "/api/admin/secondary-video", {
+          type: type.input.value,
+          url: url.input.value,
+          videoPath: videoPath.input.value,
+          enabled: enabled.input.checked
+        });
+        toast("Secondary video saved");
+      } catch (error) { toast(error.message, true); }
+    });
+    block.append(enabled.wrap, type.wrap, urlGrid, uploadGrid, videoPreview.box, save);
     panel.append(block);
   }
 
@@ -683,6 +723,7 @@
     panel.replaceChildren();
     renderStream();
     renderEmergencyVideo();
+    renderSecondaryVideo();
     renderEvent();
     renderCollections();
     renderUsers();

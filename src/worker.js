@@ -29,6 +29,12 @@ function defaultState() {
       url: "",
       videoPath: "",
     },
+    secondaryVideo: {
+      enabled: false,
+      type: "youtube",
+      url: "",
+      videoPath: "",
+    },
     ticker: [
       {
         id: "sample-ticker",
@@ -69,8 +75,10 @@ function publicView(state) {
   const active = (items) => items.filter((item) => item.active);
   const stream = state.stream || {};
   const emergency = state.emergencyVideo || {};
+  const secondary = state.secondaryVideo || {};
   const embedUrl = youtubeEmbed(stream.url, stream.muted !== false);
   const emergencyEmbedUrl = emergency.type === "youtube" ? youtubeEmbed(emergency.url, true) : "";
+  const secondaryEmbedUrl = secondary.type === "youtube" ? youtubeEmbed(secondary.url, true) : "";
   return {
     rev: state.rev,
     event: state.event,
@@ -86,6 +94,12 @@ function publicView(state) {
       type: emergency.type,
       videoPath: emergency.type === "upload" ? emergency.videoPath : "",
       embedUrl: emergencyEmbedUrl,
+    },
+    secondaryVideo: {
+      enabled: secondary.enabled === true,
+      type: secondary.type,
+      videoPath: secondary.type === "upload" ? secondary.videoPath : "",
+      embedUrl: secondaryEmbedUrl,
     },
     ticker: active(state.ticker),
     ads: active(state.ads).map((ad) => ({
@@ -250,6 +264,7 @@ async function saveState(env, accessToken, state) {
 
 function adminState(state, hostname) {
   const emergency = state.emergencyVideo || {};
+  const secondary = state.secondaryVideo || {};
   return {
     ...state,
     stream: { ...state.stream, embedUrl: youtubeEmbed(state.stream.url, true) },
@@ -260,6 +275,10 @@ function adminState(state, hostname) {
     emergencyVideo: {
       ...emergency,
       embedUrl: emergency.type === "youtube" ? youtubeEmbed(emergency.url, true) : ""
+    },
+    secondaryVideo: {
+      ...secondary,
+      embedUrl: secondary.type === "youtube" ? youtubeEmbed(secondary.url, true) : ""
     }
   };
 }
@@ -596,6 +615,22 @@ export default {
           if (body.enabled && !videoPath) return sessionJson(session, { error: "Upload an MP4 before enabling the emergency override." }, 400);
         }
         state.emergencyVideo = { enabled: body.enabled === true, type, url: type === "youtube" ? videoUrl : "", videoPath };
+        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+      }
+      if (path === "/api/admin/secondary-video" && method === "PUT") {
+        const body = await request.json();
+        const type = body.type === "upload" ? "upload" : "youtube";
+        const videoUrl = String(body.url || "").trim().slice(0, 400);
+        let videoPath = "";
+        if (type === "youtube" && body.enabled && !youtubeVideoReference(videoUrl)) {
+          return sessionJson(session, { error: "Add a YouTube video link before enabling the secondary player." }, 400);
+        }
+        if (type === "upload") {
+          try { videoPath = mediaPath(body.videoPath, env, "video"); }
+          catch (error) { return sessionJson(session, { error: error.message }, 400); }
+          if (body.enabled && !videoPath) return sessionJson(session, { error: "Upload an MP4 before enabling the secondary player." }, 400);
+        }
+        state.secondaryVideo = { enabled: body.enabled === true, type, url: type === "youtube" ? videoUrl : "", videoPath };
         return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
       }
       if (path === "/api/admin/upload/image" && method === "POST") return uploadMedia(request, env, session, "image");

@@ -4,14 +4,14 @@ A TV-style live dashboard for the RoboDash robotics competition, with a separate
 
 ```
  PUBLIC SCREEN  (/)                              CONTROL PANEL  (/login → /admin)
- ┌───────────────────────────┬───────────┐       Live stream  – choose and enable a public stream
- │  LIVE STREAM               │  TEAMS    │       Emergency    – take over with a YouTube video or uploaded MP4
- │                           │ slideshow │       Messages     – add/edit announcements
- ├───────────────────────────┤───────────┤       Ads          – manage image/GIF/video sponsor slides
- │ ON TRACK │ fun facts      │ ORGANISA- │       Teams        – edit names, members, photos and status
- ├────────┬────────┬─────────┤ TION /    │       Organisation – edit campus info, courses and news
- │  ad 1  │  ad 2  │  ad 3   │ NEWS      │       Event        – update metadata and slideshow timing
- └────────┴────────┴─────────┴───────────┘
+ ┌───────────────────────────┬───────────┐       Live stream    – choose and enable a public stream
+ │  LIVE STREAM               │  TEAMS    │       Emergency      – take over the main player
+ │                           │ slideshow │       Secondary video – independent bottom-right YouTube/MP4 player
+ ├───────────────────────────┤───────────┤       Messages       – add/edit announcements
+ │ ON TRACK │ fun facts      │ ORGANISA- │       Ads            – manage image/GIF/video sponsor slides
+ ├────────┬────────┬─────────┤ TION /    │       Teams          – edit names, members, photos and status
+ │  ad 1  │  ad 2  │  ad 3   │ NEWS      │       Organisation   – edit campus info, courses and news
+ └────────┴────────┴─────────┴───────────┘       Event           – update metadata and slideshow timing
 ```
 
 Changes made in the panel appear on open screens as their data refreshes, and screens keep showing the last known content if the network drops. Use the **Admin** link on the public page to open the password-protected control panel.
@@ -40,6 +40,8 @@ The Cloudflare Worker uses Supabase Auth for admin accounts and Supabase Postgre
 5. Confirm `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_ADMIN_EMAIL` in `wrangler.toml`, then deploy with `npm run deploy:cloudflare`. Admin access is at `/login`; each admin signs in with their own Supabase email and password.
 
 The SQL migrations enable public read access to dashboard content and media, and restrict writes to registered admins. The configured email is seeded as the super administrator; additional admins can be invited from the control panel and set their own password through Supabase Auth. Uploaded media is stored in the public `dashboard-media` bucket. Use the top-right emergency button to switch the prepared YouTube or MP4 video over the live player.
+
+The separately managed **Secondary video** section controls the bottom-right player without replacing the main stream. It accepts a YouTube link or an uploaded MP4. The dashboard and control panel use the bundled Nunito Sans variable font files.
 
 ## 2. Event-day setup
 
@@ -74,7 +76,7 @@ Browsers block autoplay *with sound*. The stream therefore starts muted by defau
 
 **YouTube links that work:** `youtube.com/watch?v=…`, `youtube.com/live/…`, `youtu.be/…`, and `youtube.com/channel/UC…` (always shows that channel's current live stream). `@handle` links cannot be embedded.
 
-**Colours.** `public/css/theme.css` → `:root` variables: SLT-Mobitel blue and green plus IET purple. Adjust them there if the campus brand guide specifies exact values.
+**Colours.** `public/css/theme.css` and `public/css/admin.css` share the cyan/blue dark palette. Both also define the supplied light palette under `body.light-mode`.
 
 ## 3. Security: what is built in
 
@@ -111,7 +113,7 @@ Browsers block autoplay *with sound*. The stream therefore starts muted by defau
 * **Data is a JSON file** (atomic writes): perfect for one event and a handful of editors. Swap `lib/store.js` for SQLite/Postgres if it grows.
 * **Admin roles:** invited accounts are admins; only the seeded super administrator can manage admin accounts.
 * **No image resizing:** upload images around 1600 px wide or smaller (add `sharp` if you want automatic resizing).
-* **Flag emoji** may display as two letters on Windows computers (a Windows font limit, not a bug).
+* **Country codes** are displayed as text alongside team details.
 * **Stream embeds depend on the platform:** the owner may disable embedding for a video; test the link in the panel's preview before the event.
 
 ## 6. Folder map

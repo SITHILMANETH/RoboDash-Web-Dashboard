@@ -126,6 +126,7 @@ function publicView(req) {
   const s = store.getState();
   const on = (a) => a.filter((x) => x.active);
   const emergencyVideo = s.emergencyVideo || {};
+  const secondaryVideo = s.secondaryVideo || {};
   return {
     rev: s.rev,
     event: s.event,
@@ -142,6 +143,14 @@ function publicView(req) {
       videoPath: emergencyVideo.type === 'upload' ? emergencyVideo.videoPath : '',
       embedUrl: emergencyVideo.type === 'youtube' && emergencyVideo.ref
         ? buildEmbed(emergencyVideo.ref, req.hostname, true)
+        : ''
+    },
+    secondaryVideo: {
+      enabled: secondaryVideo.enabled === true,
+      type: secondaryVideo.type,
+      videoPath: secondaryVideo.type === 'upload' ? secondaryVideo.videoPath : '',
+      embedUrl: secondaryVideo.type === 'youtube' && secondaryVideo.ref
+        ? buildEmbed(secondaryVideo.ref, req.hostname, true)
         : ''
     },
     ticker: on(s.ticker),
@@ -254,6 +263,12 @@ const fullView = (req) => {
       ...s.emergencyVideo,
       embedUrl: s.emergencyVideo.type === 'youtube' && s.emergencyVideo.ref
         ? buildEmbed(s.emergencyVideo.ref, req.hostname, true)
+        : ''
+    },
+    secondaryVideo: {
+      ...s.secondaryVideo,
+      embedUrl: s.secondaryVideo.type === 'youtube' && s.secondaryVideo.ref
+        ? buildEmbed(s.secondaryVideo.ref, req.hostname, true)
         : ''
     }
   };
@@ -393,6 +408,36 @@ admin.put('/emergency-video', (req, res) => {
   });
   if (previous && previous !== videoPath) removeVideo(previous);
   log(req, 'emergency_video_updated', `${type} enabled=${enabled}`);
+  res.json(fullView(req));
+});
+
+admin.put('/secondary-video', (req, res) => {
+  const b = req.body || {};
+  const enabled = V.bool(b.enabled);
+  const type = V.oneOf(b.type, ['youtube', 'upload'], 'youtube');
+  let url = '';
+  let ref = null;
+  let videoPath = '';
+
+  if (type === 'youtube') {
+    url = String(b.url || '').trim().slice(0, 400);
+    if (url) {
+      try {
+        ref = parseStreamUrl(url);
+        if (ref.provider !== 'youtube' || ref.kind !== 'video') throw new Error('Use a YouTube video link for the secondary player.');
+      } catch (e) { return fail(res, 400, e.message); }
+    } else if (enabled) {
+      return fail(res, 400, 'Add a YouTube link before enabling the secondary player.');
+    }
+  } else {
+    try { videoPath = V.video(b.videoPath); } catch (e) { return fail(res, 400, e.message); }
+    if (!videoPath && enabled) return fail(res, 400, 'Upload an MP4 before enabling the secondary player.');
+  }
+
+  store.mutate((s) => {
+    s.secondaryVideo = { enabled, type, url, ref, videoPath };
+  });
+  log(req, 'secondary_video_updated', `${type} enabled=${enabled}`);
   res.json(fullView(req));
 });
 

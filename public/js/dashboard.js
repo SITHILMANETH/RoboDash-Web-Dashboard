@@ -7,6 +7,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const pad = (n) => String(n).padStart(2, '0');
   const CACHE_KEY = 'robodash.state.v1';
+  const DEFAULT_LOGO = '/images/robodash-logo.png';
   // Start the fade-in: force a reflow so the browser registers the "enter" style first.
   // (requestAnimationFrame is paused in background tabs and some kiosk setups, so it is not used.)
   const reveal = (node) => { void node.offsetWidth; node.classList.remove('enter'); };
@@ -49,7 +50,7 @@
   }
 
   /* ---------------- builders ---------------- */
-  const flag = (cc) => /^[A-Z]{2}$/.test(cc || '') ? String.fromCodePoint(...[...cc].map((c) => 127397 + c.charCodeAt(0))) : '';
+  const countryCode = (cc) => /^[A-Z]{2}$/.test(cc || '') ? cc : '';
   const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   const STATUS = { live: 'On track', waiting: 'Up next', done: 'Finished' };
 
@@ -63,11 +64,15 @@
     const body = el('div', 'team-body');
     body.append(el('h3', 'team-name', t.name));
     const meta = el('p', 'team-meta');
-    const f = flag(t.countryCode); if (f) meta.append(el('span', 'flag', f));
+    const code = countryCode(t.countryCode); if (code) meta.append(el('span', 'country-code', code));
     if (t.country) meta.append(el('span', '', t.country));
     if (t.university) meta.append(el('span', 'uni', t.university));
     body.append(meta);
-    if (t.robot) body.append(el('div', 'team-robot', `🤖 ${t.robot}`));
+    if (t.robot) {
+      const robot = el('div', 'team-robot');
+      robot.append(img(DEFAULT_LOGO), el('span', '', t.robot));
+      body.append(robot);
+    }
     if (t.members && t.members.length) { const m = el('div', 'members'); t.members.forEach((n) => m.append(el('span', '', n))); body.append(m); }
     if (t.blurb) body.append(el('p', 'blurb', t.blurb));
     s.append(body);
@@ -85,6 +90,37 @@
 
   const teams = Slideshow($('#teamStage'), $('#teamBar'), $('#teamCount'), buildTeam, 'Teams will appear here');
   const org = Slideshow($('#orgStage'), $('#orgBar'), $('#orgCount'), buildOrg, 'Organisation updates will appear here');
+
+  function renderSecondaryVideo(config) {
+    const frame = $('#secondaryVideoFrame');
+    const video = $('#secondaryVideo');
+    const placeholder = $('#secondaryVideoPlaceholder');
+    const enabled = config && config.enabled === true;
+    const embedUrl = enabled && config.embedUrl ? config.embedUrl : '';
+    const videoPath = enabled && config.videoPath ? config.videoPath : '';
+
+    if (embedUrl) {
+      video.pause();
+      video.removeAttribute('src');
+      video.hidden = true;
+      if (frame.getAttribute('src') !== embedUrl) frame.src = embedUrl;
+      frame.hidden = false;
+    } else if (videoPath) {
+      frame.removeAttribute('src');
+      frame.hidden = true;
+      if (video.getAttribute('src') !== videoPath) video.src = videoPath;
+      video.hidden = false;
+      const playback = video.play();
+      if (playback && typeof playback.catch === 'function') playback.catch(() => {});
+    } else {
+      frame.removeAttribute('src');
+      frame.hidden = true;
+      video.pause();
+      video.removeAttribute('src');
+      video.hidden = true;
+    }
+    placeholder.hidden = !!(embedUrl || videoPath);
+  }
 
   /* ---------------- stream ---------------- */
   function renderStream(st) {
@@ -140,12 +176,11 @@
     $('#title').textContent = st.event.title || 'RoboDash';
     $('#subtitle').textContent = st.event.subtitle || '';
     const venue = $('#venueChip');
-    venue.textContent = st.event.venue ? `📍 ${st.event.venue}` : ''; venue.hidden = !st.event.venue;
+    venue.textContent = st.event.venue ? `VENUE · ${st.event.venue}` : ''; venue.hidden = !st.event.venue;
     const mark = $('#mark');
     const existing = mark.querySelector('img');
-    if (st.event.logo) {
-      if (!existing || existing.getAttribute('src') !== st.event.logo) { mark.replaceChildren(img(st.event.logo)); }
-    } else if (existing) { location.reload(); }
+    const logo = st.event.logo || DEFAULT_LOGO;
+    if (!existing || existing.getAttribute('src') !== logo) mark.replaceChildren(img(logo));
   }
 
   /* ---------------- ticker strip ---------------- */
@@ -279,7 +314,7 @@
 
   function apply(st) {
     state = st;
-    renderEvent(st); renderStream(st);
+    renderEvent(st); renderStream(st); renderSecondaryVideo(st.secondaryVideo);
     teams.set(st.teams, st.settings.teamSeconds);
     org.set(st.org, st.settings.orgSeconds);
     renderTicker(st); renderAds(st); tick();
