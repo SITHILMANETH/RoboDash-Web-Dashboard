@@ -5,7 +5,6 @@ const path = require('path');
 const root = path.resolve(__dirname, '..');
 const dist = path.join(root, 'dist');
 
-fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(dist, { recursive: true });
 
 for (const dir of ['public', 'lib', 'src', 'migrations']) {
@@ -21,6 +20,7 @@ for (const file of [
   'package-lock.json',
   'wrangler.toml',
   '.env.example',
+  'ecosystem.config.cjs',
 ]) {
   const src = path.join(root, file);
   if (fs.existsSync(src)) {
