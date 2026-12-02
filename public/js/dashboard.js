@@ -323,16 +323,17 @@
     $('#conn').classList.toggle('off', !ok);
     $('#connText').textContent = ok ? 'LIVE DATA' : 'RECONNECTING';
   }
-  let lastRev = -1, loading = false;
+  let lastRev = -1, loading = false, lastPollOk = false;
   async function load() {
     if (loading) return; loading = true;
     try {
       const r = await fetch('/api/public/state', { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       const st = await r.json();
+      lastPollOk = true;
       setConn(true);
       if (st.rev !== lastRev) { lastRev = st.rev; apply(st); try { localStorage.setItem(CACHE_KEY, JSON.stringify(st)); } catch { /* storage may be blocked */ } }
-    } catch { setConn(false); }
+    } catch { lastPollOk = false; setConn(false); }
     finally { loading = false; }
   }
 
@@ -345,6 +346,6 @@
     const es = new EventSource('/api/public/events');
     es.addEventListener('update', load);
     es.onopen = () => setConn(true);
-    es.onerror = () => setConn(false); // the browser reconnects automatically
+    es.onerror = () => { if (!lastPollOk) setConn(false); };
   }
 })();

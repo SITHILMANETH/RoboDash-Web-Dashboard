@@ -3,36 +3,36 @@
 @font-face { font-family: 'Nunito Sans'; src: url('/fonts/NunitoSans-Italic-Variable.ttf') format('truetype'); font-style: italic; font-weight: 100 1000; font-display: swap; }
 
 :root {
-  --bg: #070D18;
-  --surface: #0E182A;
-  --surface-2: #15233A;
+  --bg: #050D1C;
+  --surface: #08182F;
+  --surface-2: #0C2140;
   --text: #F4F8FF;
-  --muted: #A3B3CC;
-  --faint: #8395B1;
+  --muted: #C5CEDA;
+  --faint: #8EA1BD;
   --muted-2: var(--faint);
   --panel: var(--surface);
-  --link: #5CA0FF;
-  --cyan: #22D3EE;
+  --link: #91C7FF;
+  --cyan: #91C7FF;
   --amber: #F5C75B;
   --on-amber: #14233D;
-  --btn: #1D64E8;
-  --btn-hover: #1550C4;
+  --btn: #246BFE;
+  --btn-hover: #1454D7;
   --on-btn: #FFFFFF;
-  --line: rgba(163,190,235,.14);
-  --gradient: linear-gradient(100deg,#22D3EE,#2563EB);
+  --line: #26364D;
+  --gradient: linear-gradient(100deg,#91C7FF,#246BFE);
   --bg0: var(--bg);
   --bg1: var(--surface);
   --blue: var(--btn);
   --blue-deep: var(--btn-hover);
   --green: var(--amber);
-  --purple: #2563EB;
-  --violet: #2563EB;
-  --glass: linear-gradient(160deg, rgba(163,190,235,.1), rgba(163,190,235,.035));
+  --purple: #246BFE;
+  --violet: #246BFE;
+  --glass: linear-gradient(160deg, rgba(145,199,255,.08), rgba(8,24,47,.72));
   --edge: var(--line);
-  --page-background: radial-gradient(60vw 50vh at 85% -10%, rgba(34,211,238,.16), transparent 70%), radial-gradient(55vw 55vh at -5% 105%, rgba(37,99,235,.2), transparent 70%), linear-gradient(180deg, var(--surface), var(--bg));
-  --grid-line: rgba(163,190,235,.035);
-  --nav-background: rgba(7,13,24,.92);
-  --radius: 1.5rem;
+  --page-background: radial-gradient(60vw 50vh at 85% -10%, rgba(36,107,254,.22), transparent 70%), radial-gradient(55vw 55vh at -5% 105%, rgba(145,199,255,.12), transparent 70%), linear-gradient(180deg, var(--surface), var(--bg));
+  --grid-line: rgba(145,199,255,.04);
+  --nav-background: rgba(5,13,28,.94);
+  --radius: 1rem;
   --gap: 1.1vmin;
 }
 

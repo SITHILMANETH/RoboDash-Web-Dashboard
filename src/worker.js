@@ -2,10 +2,10 @@ function defaultState() {
   return {
     rev: 1,
     event: {
-      title: "RoboDash",
-      subtitle: "Provorant 1.0 - Inter-Faculty Line Following Robot Competition",
-      venue: "SLT MNIT Auditorium",
-      startsAt: "2026-12-16T09:00:00+05:30",
+      title: "IET RoboDash V1",
+      subtitle: "Inter-University Autonomous Line Following Robot Competition",
+      venue: "SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara",
+      startsAt: "2026-12-16T08:30:00+05:30",
       logo: "",
     },
     settings: {

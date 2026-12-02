@@ -49,6 +49,7 @@ app.use(helmet({
       // The ONLY third parties allowed inside the page: live-stream players.
       frameSrc: [
         'https://www.youtube-nocookie.com',
+        'https://www.youtube.com',
         'https://www.facebook.com',
         'https://www.instagram.com',
         'https://player.twitch.tv',
@@ -57,10 +58,18 @@ app.use(helmet({
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       formAction: ["'self'"],
-      frameAncestors: ["'none'"],
+      frameAncestors: [
+        "'self'",
+        'https://robodash.tech',
+        'https://*.robodash.tech',
+        'https://rd.beliwaththa.web.lk',
+        'http://localhost:*',
+        'http://127.0.0.1:*'
+      ],
       ...(PROD ? { upgradeInsecureRequests: [] } : {})
     }
   },
+  xFrameOptions: false,
   // YouTube's embed refuses to play when the Referer is stripped, so don't use "no-referrer".
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   hsts: PROD ? { maxAge: 31536000, includeSubDomains: true } : false,
