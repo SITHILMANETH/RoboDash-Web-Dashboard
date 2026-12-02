@@ -37,12 +37,13 @@
           password: form.elements.password.value
         })
       });
-      if (response.status === 404 || response.status === 405) {
+      const ct = response.headers.get('content-type') || '';
+      if (response.status === 404 || response.status === 405 || !ct.includes('application/json')) {
         const u = (form.elements.username.value || '').trim().toLowerCase();
         const p = form.elements.password.value || '';
         if (u === 'admin' && p === 'admin123') {
           sessionStorage.setItem('rd_live_admin', '1');
-          location.href = '/admin';
+          location.href = './admin.html';
           return;
         }
         throw new Error('Invalid username or password.');

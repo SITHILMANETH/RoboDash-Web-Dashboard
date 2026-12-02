@@ -7,7 +7,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const pad = (n) => String(n).padStart(2, '0');
   const CACHE_KEY = 'robodash.state.v1';
-  const DEFAULT_LOGO = '/images/robodash-logo.png';
+  const DEFAULT_LOGO = './images/robodash-logo.png';
   // Start the fade-in: force a reflow so the browser registers the "enter" style first.
   // (requestAnimationFrame is paused in background tabs and some kiosk setups, so it is not used.)
   const reveal = (node) => { void node.offsetWidth; node.classList.remove('enter'); };

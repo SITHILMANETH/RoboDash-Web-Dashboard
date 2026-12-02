@@ -61,7 +61,7 @@
 
   async function staticApi(method, path, body) {
     if (sessionStorage.getItem("rd_live_admin") !== "1") {
-      location.href = "/login";
+      location.href = "./login.html";
       throw new Error("Unauthorized");
     }
     if (path === "/api/auth/me") return { username: "admin", role: "super_admin", provider: "static" };
@@ -854,7 +854,7 @@
     $("#quick-emergency").addEventListener("click", toggleEmergencyVideo);
     $("#logout").addEventListener("click", async () => {
       await api("POST", "/api/auth/logout");
-      location.href = "/login";
+      location.href = staticMode ? "./login.html" : "/login";
     });
   }
 
