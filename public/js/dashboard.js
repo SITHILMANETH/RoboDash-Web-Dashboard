@@ -436,6 +436,12 @@
       }
       if (!st) {
         st = await loadFromFirestore();
+        const adminLink = document.querySelector('.admin-link');
+        if (adminLink) {
+          adminLink.href = 'https://robodash.tech/admin';
+          adminLink.target = '_blank';
+          adminLink.rel = 'noopener noreferrer';
+        }
       }
       lastPollOk = true;
       setConn(true);

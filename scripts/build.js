@@ -11,6 +11,16 @@ fs.mkdirSync(dist, { recursive: true });
 const publicDir = path.join(root, 'public');
 if (fs.existsSync(publicDir)) {
   fs.cpSync(publicDir, dist, { recursive: true });
+  const loginSrc = path.join(publicDir, 'admin', 'login.html');
+  const adminSrc = path.join(publicDir, 'admin', 'admin.html');
+  if (fs.existsSync(loginSrc)) {
+    fs.mkdirSync(path.join(dist, 'login'), { recursive: true });
+    fs.copyFileSync(loginSrc, path.join(dist, 'login', 'index.html'));
+  }
+  if (fs.existsSync(adminSrc)) {
+    fs.mkdirSync(path.join(dist, 'admin'), { recursive: true });
+    fs.copyFileSync(adminSrc, path.join(dist, 'admin', 'index.html'));
+  }
 }
 
 for (const dir of ['public', 'lib', 'src', 'migrations']) {

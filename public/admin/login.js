@@ -28,13 +28,24 @@
     submit.disabled = true;
     submit.textContent = 'Signing in...';
     try {
-      await post('/api/auth/login', {
-        username: form.elements.username.value,
-        password: form.elements.password.value
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: form.elements.username.value,
+          password: form.elements.password.value
+        })
       });
+      if (response.status === 404 || response.status === 405) {
+        location.href = 'https://robodash.tech/admin';
+        return;
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
       location.href = '/admin';
     } catch (error) {
-      showError(error.message || 'Cannot reach the server.');
+      showError(error.message || 'Cannot reach the server. In static mode, manage live teams and race status from https://robodash.tech/admin.');
       submit.disabled = false;
       submit.textContent = 'Sign in';
     }
