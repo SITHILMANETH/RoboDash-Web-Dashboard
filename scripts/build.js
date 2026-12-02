@@ -7,6 +7,12 @@ const dist = path.join(root, 'dist');
 
 fs.mkdirSync(dist, { recursive: true });
 
+// Copy static frontend files directly to dist/ root for zero-command static/cPanel/VPS upload
+const publicDir = path.join(root, 'public');
+if (fs.existsSync(publicDir)) {
+  fs.cpSync(publicDir, dist, { recursive: true });
+}
+
 for (const dir of ['public', 'lib', 'src', 'migrations']) {
   const src = path.join(root, dir);
   if (fs.existsSync(src)) {

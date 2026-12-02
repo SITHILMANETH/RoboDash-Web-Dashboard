@@ -323,13 +323,120 @@
     $('#conn').classList.toggle('off', !ok);
     $('#connText').textContent = ok ? 'LIVE DATA' : 'RECONNECTING';
   }
-  let lastRev = -1, loading = false, lastPollOk = false;
+  const FIRESTORE_BASE = 'https://firestore.googleapis.com/v1/projects/voteee-cba93/databases/(default)/documents';
+  function fsVal(v) {
+    if (!v || typeof v !== 'object') return null;
+    if ('stringValue' in v) return v.stringValue;
+    if ('integerValue' in v) return Number(v.integerValue);
+    if ('doubleValue' in v) return Number(v.doubleValue);
+    if ('booleanValue' in v) return Boolean(v.booleanValue);
+    if ('arrayValue' in v) return (v.arrayValue.values || []).map(fsVal);
+    if ('mapValue' in v) {
+      const out = {};
+      const fields = v.mapValue.fields || {};
+      for (const k of Object.keys(fields)) out[k] = fsVal(fields[k]);
+      return out;
+    }
+    return null;
+  }
+
+  async function loadFromFirestore() {
+    const [settingsRes, teamsRes] = await Promise.all([
+      fetch(`${FIRESTORE_BASE}/settings/competition`, { cache: 'no-store' }),
+      fetch(`${FIRESTORE_BASE}/teams?pageSize=200`, { cache: 'no-store' }),
+    ]);
+    if (!teamsRes.ok) throw new Error('Firestore teams unavailable');
+    const settingsDoc = settingsRes.ok ? fsVal({ mapValue: { fields: (await settingsRes.json()).fields || {} } }) : {};
+    const teamsJson = await teamsRes.json();
+    const docs = teamsJson.documents || [];
+    const raceEntries = Array.isArray(settingsDoc.raceEntries) ? settingsDoc.raceEntries : [];
+    const raceMap = new Map(raceEntries.map((r) => [r.teamId, r]));
+
+    const mappedTeams = docs.map((d) => {
+      const id = d.name.split('/').pop();
+      const t = fsVal({ mapValue: { fields: d.fields || {} } }) || {};
+      const race = raceMap.get(id);
+      const rs = race ? race.runStatus : 'pending';
+      const status = rs === 'on-track' ? 'live' : (rs === 'completed-pass' || rs === 'completed-fail' || rs === 'dnf') ? 'done' : 'waiting';
+      const memberNames = Array.isArray(t.members) ? t.members.map((m) => m && m.name).filter(Boolean) : [];
+      return {
+        id,
+        name: t.name || 'Team',
+        university: t.university || 'University Squad',
+        country: 'Sri Lanka',
+        countryCode: 'LK',
+        members: memberNames,
+        robot: t.robotName || '',
+        blurb: race && race.score !== undefined ? `Score: ${race.score} pts${race.time !== undefined ? ` · ${race.time}s` : ''}` : (t.description || ''),
+        photo: t.logoUrl || '',
+        status,
+        active: true,
+      };
+    });
+
+    const orgList = Array.isArray(settingsDoc.organizers) && settingsDoc.organizers.length
+      ? settingsDoc.organizers.map((o) => ({
+          id: o.id || o.name,
+          kind: 'campus',
+          title: o.name || 'Organizer',
+          body: o.subtitle || o.tag || '',
+          image: o.logoUrl || '',
+          active: true,
+        }))
+      : [
+          { id: 'org-1', kind: 'campus', title: 'SLTMobitel Nebula Institute of Technology', body: 'Official Host Campus · Welisara', image: '', active: true },
+          { id: 'org-2', kind: 'news', title: 'IET On Campus SLTMNIT & IETYP Sri Lanka', body: 'Inter-University Line-Following Challenge', image: '', active: true },
+        ];
+
+    const onTrackNames = mappedTeams.filter((t) => t.status === 'live').map((t) => t.name);
+    const tickerList = onTrackNames.length
+      ? [{ id: 'live-now', text: `NOW ON ARENA: ${onTrackNames.join(' vs ')}`, active: true }]
+      : [
+          { id: 'fact-1', text: 'IET RoboDash V1 · 100-Point Scoring Matrix · 6 Checkpoints + 180s Speed Bonus', active: true },
+          { id: 'fact-2', text: `Total Teams Registered: ${mappedTeams.length} · SLTMNIT Welisara`, active: true },
+        ];
+
+    return {
+      rev: Date.now(),
+      event: {
+        title: 'IET RoboDash V1',
+        subtitle: 'Inter-University Autonomous Line Following Robot Competition',
+        venue: settingsDoc.venue || 'SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara',
+        startsAt: '2026-12-16T08:30:00+05:30',
+        logo: '',
+      },
+      settings: { timezone: 'Asia/Colombo', teamSeconds: 7, orgSeconds: 9, adSeconds: 10, tickerSeconds: 7 },
+      stream: { enabled: false, muted: true, embedUrl: '', title: 'RoboDash Live', standbyMessage: 'Live Arena Telemetry & Teams Feed' },
+      emergencyVideo: { enabled: false, type: 'youtube', embedUrl: '', videoPath: '' },
+      secondaryVideo: { enabled: false, type: 'youtube', embedUrl: '', videoPath: '' },
+      ticker: tickerList,
+      ads: [],
+      teams: mappedTeams,
+      org: orgList,
+    };
+  }
+
+  let lastRev = -1, loading = false, lastPollOk = false, staticMode = false;
   async function load() {
     if (loading) return; loading = true;
     try {
-      const r = await fetch('/api/public/state', { cache: 'no-store' });
-      if (!r.ok) throw new Error(r.status);
-      const st = await r.json();
+      let st = null;
+      if (!staticMode) {
+        try {
+          const r = await fetch('/api/public/state', { cache: 'no-store' });
+          const ct = r.headers.get('content-type') || '';
+          if (r.ok && ct.includes('application/json')) {
+            st = await r.json();
+          } else {
+            staticMode = true;
+          }
+        } catch {
+          staticMode = true;
+        }
+      }
+      if (!st) {
+        st = await loadFromFirestore();
+      }
       lastPollOk = true;
       setConn(true);
       if (st.rev !== lastRev) { lastRev = st.rev; apply(st); try { localStorage.setItem(CACHE_KEY, JSON.stringify(st)); } catch { /* storage may be blocked */ } }
