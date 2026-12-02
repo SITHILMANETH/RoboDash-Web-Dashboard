@@ -5,8 +5,113 @@
   const panel = $("#panel");
   let state = null;
   let me = null;
+  let staticMode = false;
+  const OVERRIDE_KEY = "robodash.live.override.v1";
+
+  function toEmbedUrl(rawUrl, muted = true) {
+    if (!rawUrl) return "";
+    try {
+      const u = new URL(rawUrl.trim());
+      let id = "";
+      if (u.hostname.includes("youtu.be")) id = u.pathname.slice(1);
+      else if (u.pathname.includes("/live/")) id = u.pathname.split("/live/")[1].split("/")[0];
+      else if (u.pathname.includes("/embed/")) id = u.pathname.split("/embed/")[1].split("/")[0];
+      else id = u.searchParams.get("v") || "";
+      if (id) {
+        return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=${muted ? 1 : 0}&rel=0`;
+      }
+      return rawUrl.trim();
+    } catch {
+      return rawUrl.trim();
+    }
+  }
+
+  function loadStaticState() {
+    try {
+      const raw = localStorage.getItem(OVERRIDE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch { /* ignore */ }
+    return {
+      rev: Date.now(),
+      event: {
+        title: "IET RoboDash V1",
+        subtitle: "Inter-University Autonomous Line Following Robot Competition",
+        venue: "SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara",
+        startsAt: "2026-12-16T08:30:00+05:30",
+        logo: ""
+      },
+      settings: { timezone: "Asia/Colombo", teamSeconds: 7, orgSeconds: 9, adSeconds: 10, tickerSeconds: 7 },
+      stream: { enabled: false, muted: true, url: "", embedUrl: "", title: "RoboDash Live", standbyMessage: "Live Arena Telemetry & Teams Feed" },
+      emergencyVideo: { enabled: false, type: "youtube", url: "", embedUrl: "", videoPath: "" },
+      secondaryVideo: { enabled: false, type: "youtube", url: "", embedUrl: "", videoPath: "" },
+      ticker: [{ id: "t-1", text: "IET RoboDash V1 · 100-Point Scoring Matrix · SLTMNIT Welisara", active: true }],
+      ads: [],
+      teams: [],
+      org: [
+        { id: "org-1", kind: "campus", title: "SLTMobitel Nebula Institute of Technology", body: "Official Host Campus · Welisara", image: "", active: true }
+      ]
+    };
+  }
+
+  function saveStaticState(next) {
+    next.rev = Date.now();
+    try { localStorage.setItem(OVERRIDE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    return next;
+  }
+
+  async function staticApi(method, path, body) {
+    if (sessionStorage.getItem("rd_live_admin") !== "1") {
+      location.href = "/login";
+      throw new Error("Unauthorized");
+    }
+    if (path === "/api/auth/me") return { username: "admin", role: "super_admin", provider: "static" };
+    if (path === "/api/auth/logout") {
+      sessionStorage.removeItem("rd_live_admin");
+      return { ok: true };
+    }
+    if (path === "/api/admin/users") return [{ id: "static-admin", username: "admin", role: "super_admin" }];
+
+    let st = loadStaticState();
+    if (path === "/api/admin/state" && method === "GET") return st;
+    if (path === "/api/admin/stream" && method === "PUT") {
+      st.stream = { ...st.stream, ...body, embedUrl: toEmbedUrl(body.url, body.muted !== false) };
+      return saveStaticState(st);
+    }
+    if (path === "/api/admin/emergency-video" && method === "PUT") {
+      st.emergencyVideo = { ...st.emergencyVideo, ...body, embedUrl: body.type === "youtube" ? toEmbedUrl(body.url, true) : "" };
+      return saveStaticState(st);
+    }
+    if (path === "/api/admin/secondary-video" && method === "PUT") {
+      st.secondaryVideo = { ...st.secondaryVideo, ...body, embedUrl: body.type === "youtube" ? toEmbedUrl(body.url, true) : "" };
+      return saveStaticState(st);
+    }
+    if (path === "/api/admin/event" && method === "PUT") {
+      st.event = { ...st.event, ...body };
+      return saveStaticState(st);
+    }
+    if (path === "/api/admin/settings" && method === "PUT") {
+      st.settings = { ...st.settings, ...body };
+      return saveStaticState(st);
+    }
+    const match = path.match(/^\/api\/admin\/(teams|org|ads|ticker)(?:\/([^/]+))?$/);
+    if (match) {
+      const col = match[1];
+      const itemId = match[2];
+      st[col] = Array.isArray(st[col]) ? st[col] : [];
+      if (method === "POST") {
+        st[col].push({ ...body, id: `${col}-${Date.now()}`, active: body.active !== false });
+      } else if (method === "PUT" && itemId) {
+        st[col] = st[col].map((x) => (x.id === itemId ? { ...x, ...body } : x));
+      } else if (method === "DELETE" && itemId) {
+        st[col] = st[col].filter((x) => x.id !== itemId);
+      }
+      return saveStaticState(st);
+    }
+    return st;
+  }
 
   async function api(method, path, body) {
+    if (staticMode) return staticApi(method, path, body);
     const options = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
     if (me && me.csrf) options.headers["X-CSRF-Token"] = me.csrf;
     if (body !== undefined) {
@@ -14,6 +119,11 @@
       options.body = JSON.stringify(body);
     }
     const response = await fetch(path, options);
+    const ct = response.headers.get("content-type") || "";
+    if (response.status === 404 || response.status === 405 || !ct.includes("application/json")) {
+      staticMode = true;
+      return staticApi(method, path, body);
+    }
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) location.href = "/login";
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);

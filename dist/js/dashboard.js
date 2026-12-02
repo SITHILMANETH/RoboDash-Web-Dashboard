@@ -436,12 +436,21 @@
       }
       if (!st) {
         st = await loadFromFirestore();
-        const adminLink = document.querySelector('.admin-link');
-        if (adminLink) {
-          adminLink.href = 'https://robodash.tech/admin';
-          adminLink.target = '_blank';
-          adminLink.rel = 'noopener noreferrer';
-        }
+        try {
+          const ovRaw = localStorage.getItem('robodash.live.override.v1');
+          if (ovRaw) {
+            const ov = JSON.parse(ovRaw);
+            if (ov.event) st.event = { ...st.event, ...ov.event };
+            if (ov.settings) st.settings = { ...st.settings, ...ov.settings };
+            if (ov.stream) st.stream = { ...st.stream, ...ov.stream };
+            if (ov.emergencyVideo) st.emergencyVideo = { ...st.emergencyVideo, ...ov.emergencyVideo };
+            if (ov.secondaryVideo) st.secondaryVideo = { ...st.secondaryVideo, ...ov.secondaryVideo };
+            if (Array.isArray(ov.ticker) && ov.ticker.length) st.ticker = ov.ticker.filter((x) => x.active !== false);
+            if (Array.isArray(ov.ads) && ov.ads.length) st.ads = ov.ads.filter((x) => x.active !== false);
+            if (Array.isArray(ov.org) && ov.org.length) st.org = ov.org.filter((x) => x.active !== false);
+            if (Array.isArray(ov.teams) && ov.teams.length) st.teams = [...ov.teams.filter((x) => x.active !== false), ...st.teams];
+          }
+        } catch { /* ignore override parse error */ }
       }
       lastPollOk = true;
       setConn(true);
