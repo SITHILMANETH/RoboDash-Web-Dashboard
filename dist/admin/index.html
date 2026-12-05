@@ -6,9 +6,10 @@
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" href="../favicon.png" type="image/png">
   <title>RoboDash · Control panel</title>
-  <link rel="stylesheet" href="../css/admin.css">
+  <link rel="stylesheet" href="../css/admin.css?v=20261204-1">
 </head>
 <body>
+  <a class="skip-link" href="#panel">Skip to dashboard controls</a>
   <div class="admin-app">
     <header class="admin-header">
       <a class="brand" href="../" aria-label="RoboDash dashboard"><span class="brand-mark">R</span><span>RoboDash <small>CONTROL ROOM</small></span></a>
@@ -28,15 +29,19 @@
       <a href="#teams">Teams</a>
       <a href="#messages">Messages</a>
       <a href="#organisation-news">Organisation</a>
+      <a href="#audit-log">Audit log</a>
       <a href="#admin-users" id="users-nav">Admin users</a>
     </nav>
     <section class="admin-welcome">
       <div><p class="eyebrow">LIVE EVENT CONTROL</p><h1>Dashboard management</h1><p>Update what appears on the public screen. Changes are saved without restarting the dashboard.</p></div>
-      <span class="live-indicator"><i></i> Connected</span>
+      <div class="row">
+        <span class="live-indicator" id="admin-connection" role="status" aria-live="polite" aria-atomic="true"><i></i> Checking connection…</span>
+        <button class="btn sm" id="refresh-panel" type="button" hidden>Reload updates</button>
+      </div>
     </section>
-    <main class="content" id="panel"></main>
+    <main class="content" id="panel" tabindex="-1"></main>
   </div>
-  <div class="toast" id="toast" hidden></div>
-  <script src="./admin.js"></script>
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+  <script src="./admin.js?v=20261204-1"></script>
 </body>
 </html>

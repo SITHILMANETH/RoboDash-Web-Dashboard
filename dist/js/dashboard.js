@@ -7,6 +7,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const pad = (n) => String(n).padStart(2, '0');
   const CACHE_KEY = 'robodash.state.v1';
+  const SYNC_KEY = 'robodash.syncedAt.v1';
   const DEFAULT_LOGO = './images/robodash-logo.png';
   // Start the fade-in: force a reflow so the browser registers the "enter" style first.
   // (requestAnimationFrame is paused in background tabs and some kiosk setups, so it is not used.)
@@ -59,7 +60,11 @@
   function buildTeam(t) {
     const s = el('article');
     const photo = el('div', 'team-photo');
-    if (t.photo) photo.append(img(t.photo)); else { photo.classList.add('noimg'); photo.append(el('span', 'initials', initials(t.name))); }
+    if (t.photo) {
+      const teamPhoto = img(t.photo);
+      teamPhoto.alt = `${t.name} team photo`;
+      photo.append(teamPhoto);
+    } else { photo.classList.add('noimg'); photo.append(el('span', 'initials', initials(t.name))); }
     s.append(photo, el('span', `status ${t.status}`, STATUS[t.status] || ''));
     const body = el('div', 'team-body');
     body.append(el('h3', 'team-name', t.name));
@@ -292,12 +297,25 @@
 
   /* ---------------- data loading ---------------- */
   const fullscreenBtn = $('#fullscreenBtn');
+  let lastSuccessAt = 0;
+  try { lastSuccessAt = Number(localStorage.getItem(SYNC_KEY)) || 0; } catch { /* storage may be blocked */ }
+  let lastPollOk = false;
+  function setConn(ok) {
+    lastPollOk = ok;
+    $('#conn').classList.toggle('off', !ok);
+    $('#connText').textContent = ok ? 'LIVE DATA' : 'OFFLINE · RETRYING';
+    const updated = $('#lastUpdated');
+    updated.textContent = lastSuccessAt
+      ? `Updated ${new Date(lastSuccessAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : 'No sync yet';
+    updated.title = lastSuccessAt ? `Last successful sync: ${new Date(lastSuccessAt).toLocaleString()}` : 'Waiting for the first successful sync';
+  }
   async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
     } catch (error) {
-      setConn(false);
+      console.warn('Fullscreen request failed.', error);
     }
   }
   function updateFullscreenButton() {
@@ -308,7 +326,10 @@
   fullscreenBtn.addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', updateFullscreenButton);
   document.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) toggleFullscreen();
+    const target = event.target;
+    const isEditing = target instanceof HTMLElement &&
+      (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+    if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey && !isEditing) toggleFullscreen();
   });
   updateFullscreenButton();
 
@@ -318,10 +339,6 @@
     teams.set(st.teams, st.settings.teamSeconds);
     org.set(st.org, st.settings.orgSeconds);
     renderTicker(st); renderAds(st); tick();
-  }
-  function setConn(ok) {
-    $('#conn').classList.toggle('off', !ok);
-    $('#connText').textContent = ok ? 'LIVE DATA' : 'RECONNECTING';
   }
   const FIRESTORE_BASE = 'https://firestore.googleapis.com/v1/projects/voteee-cba93/databases/(default)/documents';
   function fsVal(v) {
@@ -416,22 +433,20 @@
     };
   }
 
-  let lastRev = -1, loading = false, lastPollOk = false, staticMode = false;
+  let lastRev = -1, loading = false, staticMode = false;
   async function load() {
     if (loading) return; loading = true;
     try {
       let st = null;
       if (!staticMode) {
-        try {
-          const r = await fetch('/api/public/state', { cache: 'no-store' });
-          const ct = r.headers.get('content-type') || '';
-          if (r.ok && ct.includes('application/json')) {
-            st = await r.json();
-          } else {
-            staticMode = true;
-          }
-        } catch {
+        const r = await fetch('/api/public/state', { cache: 'no-store' });
+        const ct = r.headers.get('content-type') || '';
+        if (r.status === 404 || r.status === 405 || (r.ok && !ct.includes('application/json'))) {
           staticMode = true;
+        } else if (!r.ok) {
+          throw new Error(`Dashboard data request failed (${r.status}).`);
+        } else {
+          st = await r.json();
         }
       }
       if (!st) {
@@ -452,22 +467,25 @@
           }
         } catch { /* ignore override parse error */ }
       }
-      lastPollOk = true;
+      lastSuccessAt = Date.now();
+      try { localStorage.setItem(SYNC_KEY, String(lastSuccessAt)); } catch { /* storage may be blocked */ }
       setConn(true);
       if (st.rev !== lastRev) { lastRev = st.rev; apply(st); try { localStorage.setItem(CACHE_KEY, JSON.stringify(st)); } catch { /* storage may be blocked */ } }
-    } catch { lastPollOk = false; setConn(false); }
+    } catch { setConn(false); }
     finally { loading = false; }
   }
 
   // Show the last known content instantly (and keep working if the network drops).
   try { const c = localStorage.getItem(CACHE_KEY); if (c) apply(JSON.parse(c)); } catch { /* ignore */ }
 
+  setConn(false);
   load();
   setInterval(load, 5_000);
+  window.addEventListener('online', load);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   if ('EventSource' in window) {
     const es = new EventSource('/api/public/events');
     es.addEventListener('update', load);
-    es.onopen = () => setConn(true);
     es.onerror = () => { if (!lastPollOk) setConn(false); };
   }
 })();
