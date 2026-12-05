@@ -133,6 +133,18 @@ sets their password through the secure invitation link. On a local Node.js
 installation, an administrator can create another local account with a
 username and a password of at least 12 characters.
 
+For Cloudflare auth links, set Supabase **Authentication → URL Configuration**
+Site URL to `https://robodash-web-dashboard.simaneth.workers.dev/login` and
+allow `https://robodash-web-dashboard.simaneth.workers.dev/login*`. Do not
+leave `localhost` as the Site URL; it may remain as an additional redirect for
+local development. In the **Invite user** and **Reset password** email
+templates, use `{{ .ConfirmationURL }}` so Supabase verifies the link before
+redirecting. Do not link directly to `/login`; that opens the ordinary
+sign-in form without verification. An invitation should open **Set up admin
+access**, and a reset link should open **Reset password**. If either reports
+missing verification details, check the template and redirect allow-list, then
+send a new link.
+
 Revoking an account removes its admin access. Do not revoke the only account
 you can use to manage the installation. For Cloudflare deployments, admin
 accounts are managed through the configured Supabase authentication setup.

@@ -75,22 +75,35 @@
     }
   });
 
-  async function acceptInvite() {
+  async function acceptAuthLink() {
     const params = new URLSearchParams(location.hash.slice(1));
-    if (params.get('type') !== 'invite') return;
-    const accessToken = params.get('access_token') || '';
-    const refreshToken = params.get('refresh_token') || '';
-    history.replaceState(null, '', `${location.pathname}${location.search}`);
+    const query = new URLSearchParams(location.search);
+    const type = params.get('type') || query.get('type');
+    const isRecovery = type === 'recovery' || query.get('recovery') === '1';
+    const isInvite = type === 'invite' || (!isRecovery && query.get('invite') === '1');
+    if (!isInvite && !isRecovery) return;
+    const accessToken = params.get('access_token') || query.get('access_token') || '';
+    const refreshToken = params.get('refresh_token') || query.get('refresh_token') || '';
+    const cleanUrl = new URL(location.href);
+    ['invite', 'recovery', 'type', 'access_token', 'refresh_token', 'expires_at', 'token_type'].forEach((key) => cleanUrl.searchParams.delete(key));
+    history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}`);
     err.hidden = true;
+    if (!accessToken || !refreshToken) {
+      showError('This link is missing its verification details. Request a new invitation or password reset link.');
+      return;
+    }
     try {
       await post('/api/auth/accept-invite', { accessToken, refreshToken });
       form.hidden = true;
       setup.hidden = false;
-      document.querySelector('.login h1').textContent = 'Set up admin access';
+      document.querySelector('.login h1').textContent = isRecovery ? 'Reset password' : 'Set up admin access';
+      setup.querySelector('.sub').textContent = isRecovery
+        ? 'Your password reset is verified. Choose a new password for your administrator account.'
+        : 'Your invitation is verified. Choose a password for your administrator account.';
     } catch (error) {
-      showError(error.message || 'The invitation could not be verified. Ask an administrator to send a new one.');
+      showError(error.message || 'This link could not be verified. Request a new invitation or password reset link.');
     }
   }
 
-  acceptInvite();
+  acceptAuthLink();
 })();

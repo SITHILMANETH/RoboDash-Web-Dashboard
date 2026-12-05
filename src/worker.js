@@ -505,12 +505,12 @@ export default {
       const body = await request.json();
       const accessToken = String(body.accessToken || "").slice(0, 8000);
       const refreshToken = String(body.refreshToken || "").slice(0, 8000);
-      if (!accessToken || !refreshToken) return json({ error: "The invitation link is missing its sign-in tokens." }, 400);
+      if (!accessToken || !refreshToken) return json({ error: "The sign-in link is missing its tokens." }, 400);
       const response = await supabaseFetch(env, "/auth/v1/user", { method: "GET" }, accessToken);
-      if (!response.ok) return json({ error: "The invitation is invalid or has expired." }, 401);
+      if (!response.ok) return json({ error: "The sign-in link is invalid or has expired." }, 401);
       const user = await response.json();
       const role = await adminRole(env, user.id, accessToken);
-      if (!role) return json({ error: "This account does not have an active admin invitation." }, 403);
+      if (!role) return json({ error: "This account is not authorized for the control panel." }, 403);
       const headers = new Headers();
       appendSessionCookies(headers, accessToken, refreshToken);
       return json({ ok: true, email: user.email }, 200, headers);
@@ -807,7 +807,7 @@ export default {
     if (path === "/login") {
       const session = await getSession(request, env);
       if (session && !url.searchParams.has("invite")) return Response.redirect(new URL("/admin", request.url).toString(), 302);
-      return noStoreAsset(request, env, "/admin/login.html");
+      return noStoreAsset(request, env, `/admin/login.html${url.search}`);
     }
     if (path === "/admin") {
       const session = await getSession(request, env);
