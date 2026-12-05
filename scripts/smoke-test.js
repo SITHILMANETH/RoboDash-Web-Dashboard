@@ -36,6 +36,7 @@ const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); 
   ok(x.r.status === 200 && x.data.teams.length >= 1, 'public state is readable without login');
   ok(!('users' in x.data) && !JSON.stringify(x.data).includes('hash'), 'public state leaks no secrets');
   x = await call('GET', '/api/admin/state'); ok(x.r.status === 401, 'admin API rejects anonymous requests');
+  x = await call('GET', '/api/admin/audit'); ok(x.r.status === 401, 'audit log rejects anonymous requests');
   x = await call('GET', '/admin'); ok(x.r.status === 302, '/admin redirects anonymous users to login');
   x = await call('GET', '/admin/admin.html'); ok(x.r.status === 302, 'direct admin HTML access redirects anonymous users');
   x = await call('GET', '/admin/admin.js'); ok(x.r.status === 302, 'direct admin script access redirects anonymous users');
@@ -45,7 +46,13 @@ const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); 
   x = await call('GET', '/');
   const csp = x.r.headers.get('content-security-policy') || '';
   ok(/script-src 'self'/.test(csp) && !/unsafe-inline/.test(csp), 'CSP forbids inline scripts');
-  ok(/frame-ancestors 'none'/.test(csp), 'CSP blocks clickjacking');
+  const frameAncestors = csp.match(/(?:^|;)frame-ancestors ([^;]+)/)?.[1]?.split(' ') || [];
+  ok(frameAncestors.includes("'self'") &&
+    frameAncestors.includes('https://robodash.tech') &&
+    frameAncestors.includes('https://*.robodash.tech') &&
+    frameAncestors.includes('https://rd.beliwaththa.web.lk') &&
+    !frameAncestors.includes('*') &&
+    !frameAncestors.includes('https://evil.example'), 'CSP restricts framing to trusted origins');
   ok(x.r.headers.get('x-content-type-options') === 'nosniff', 'nosniff set');
   ok(!x.r.headers.get('x-powered-by'), 'X-Powered-By hidden');
 
@@ -56,6 +63,7 @@ const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); 
   const flags = x.r.headers.get('set-cookie') || '';
   ok(/HttpOnly/i.test(flags) && /SameSite=Strict/i.test(flags), 'session cookie is HttpOnly + SameSite=Strict');
   x = await call('GET', '/api/auth/me'); csrf = x.data.csrf; ok(!!csrf, 'signed in, csrf token issued');
+  x = await call('GET', '/api/admin/audit'); ok(x.r.status === 200 && x.data.entries.some((entry) => entry.action === 'login_ok'), 'admin can view recent audit activity');
 
   console.log('CSRF & validation');
   x = await call('POST', '/api/admin/ticker', { text: 'hi', active: true }); ok(x.r.status === 403, 'write without CSRF token is rejected');
@@ -90,8 +98,23 @@ const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); 
     teamResult = await call('POST', '/api/admin/teams', { name: `Expanded team ${i + 1}`, active: true }, H);
   }
   ok(teamResult.r.status === 200 && teamResult.data.teams.length === 81, 'team list is no longer capped at 80 entries');
+  const selectedTeamIds = teamResult.data.teams.slice(-2).map((team) => team.id);
+  x = await call('PUT', '/api/admin/teams/bulk', { ids: selectedTeamIds, updates: { active: false, status: 'live' } }, H);
+  ok(x.r.status === 200 && selectedTeamIds.every((id) => x.data.teams.find((team) => team.id === id && !team.active && team.status === 'live')), 'admin can bulk update team visibility and status');
+  x = await call('PUT', '/api/admin/teams/bulk', { ids: selectedTeamIds, updates: { status: 'invalid' } }, H);
+  ok(x.r.status === 400, 'bulk team updates reject invalid status values');
+  x = await call('GET', '/api/admin/audit');
+  ok(x.data.entries.some((entry) => entry.action === 'teams_bulk_updated'), 'bulk team changes are recorded in the audit log');
   x = await call('PUT', '/api/admin/event', { title: 'Updated event', subtitle: 'New text', venue: 'Main hall', startsAt: '2026-12-16T03:30:00.000Z', logo: '' }, H);
   ok(x.r.status === 200 && x.data.event.title === 'Updated event', 'admin can update dashboard event text');
+  const streamEnabledBeforeReset = x.data.stream.enabled;
+  x = await call('PUT', '/api/admin/event/reset', {}, H);
+  ok(x.r.status === 200 && x.data.event.title === 'IET RoboDash V1' &&
+    x.data.settings.timezone === 'Asia/Colombo' && x.data.settings.teamSeconds === 9 &&
+    x.data.teams.length === 81 && x.data.stream.enabled === streamEnabledBeforeReset,
+  'admin can restore event and timing defaults without resetting teams or stream');
+  x = await call('GET', '/api/admin/audit');
+  ok(x.data.entries.some((entry) => entry.action === 'event_and_timing_reset'), 'event reset is recorded in the audit log');
   x = await call('POST', '/api/admin/nope', { text: 'x' }, H); ok(x.r.status === 404, 'unknown collection rejected');
   x = await call('POST', '/api/admin/teams', { name: '' }, H); ok(x.r.status === 400, 'empty team name rejected');
   x = await call('POST', '/api/admin/ads', { title: 'bad', image: 'https://evil.example/x.png' }, H); ok(x.r.status === 400, 'external image URL rejected');

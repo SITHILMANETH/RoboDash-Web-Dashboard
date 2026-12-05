@@ -6,7 +6,10 @@
   let state = null;
   let me = null;
   let staticMode = false;
+  let nextFieldId = 0;
+  let lastAdminSyncAt = 0;
   const OVERRIDE_KEY = "robodash.live.override.v1";
+  const PRESETS_KEY = "robodash.event.presets.v1";
 
   function toEmbedUrl(rawUrl, muted = true) {
     if (!rawUrl) return "";
@@ -69,6 +72,7 @@
       sessionStorage.removeItem("rd_live_admin");
       return { ok: true };
     }
+    if (path === "/api/admin/audit") return { entries: [] };
     if (path === "/api/admin/users") return [{ id: "static-admin", username: "admin", role: "super_admin" }];
 
     let st = loadStaticState();
@@ -91,6 +95,22 @@
     }
     if (path === "/api/admin/settings" && method === "PUT") {
       st.settings = { ...st.settings, ...body };
+      return saveStaticState(st);
+    }
+    if (path === "/api/admin/event/reset" && method === "PUT") {
+      st.event = {
+        ...st.event,
+        title: "IET RoboDash V1",
+        subtitle: "Inter-University Autonomous Line Following Robot Competition",
+        venue: "SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara",
+        startsAt: "2026-12-16T08:30:00+05:30"
+      };
+      st.settings = { timezone: "Asia/Colombo", teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8 };
+      return saveStaticState(st);
+    }
+    if (path === "/api/admin/teams/bulk" && method === "PUT") {
+      const selected = new Set(body.ids || []);
+      st.teams = st.teams.map((team) => selected.has(team.id) ? { ...team, ...body.updates } : team);
       return saveStaticState(st);
     }
     const match = path.match(/^\/api\/admin\/(teams|org|ads|ticker)(?:\/([^/]+))?$/);
@@ -142,9 +162,12 @@
   function field(label, value, type = "text") {
     const wrap = document.createElement("div");
     wrap.className = "field";
+    const id = `admin-field-${++nextFieldId}`;
     const name = document.createElement("label");
     name.textContent = label;
+    name.htmlFor = id;
     const input = document.createElement("input");
+    input.id = id;
     input.type = type;
     input.value = value == null ? "" : value;
     wrap.append(name, input);
@@ -154,9 +177,12 @@
   function areaField(label, value) {
     const wrap = document.createElement("div");
     wrap.className = "field";
+    const id = `admin-field-${++nextFieldId}`;
     const name = document.createElement("label");
     name.textContent = label;
+    name.htmlFor = id;
     const input = document.createElement("textarea");
+    input.id = id;
     input.value = value == null ? "" : value;
     wrap.append(name, input);
     return { wrap, input };
@@ -165,9 +191,12 @@
   function selectField(label, value, choices) {
     const wrap = document.createElement("div");
     wrap.className = "field";
+    const id = `admin-field-${++nextFieldId}`;
     const name = document.createElement("label");
     name.textContent = label;
+    name.htmlFor = id;
     const input = document.createElement("select");
+    input.id = id;
     choices.forEach(([optionValue, optionLabel]) => {
       const option = document.createElement("option");
       option.value = optionValue;
@@ -186,16 +215,52 @@
     return new Date(date.getTime() - offset).toISOString().slice(0, 16);
   }
 
+  async function optimizeImage(file) {
+    if (file.type === "image/gif" || file.type === "image/webp" || !window.createImageBitmap || typeof File === "undefined") {
+      return { file, optimized: false };
+    }
+    const header = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer());
+    if (String.fromCharCode(...header.slice(0, 4)) === "GIF8") return { file, optimized: false };
+    if (file.type === "image/png" && new TextDecoder().decode(header).includes("acTL")) return { file, optimized: false };
+
+    const bitmap = await createImageBitmap(file);
+    try {
+      const scale = Math.min(1, 1600 / bitmap.width, 1600 / bitmap.height);
+      if (scale === 1 && file.size <= 512 * 1024) return { file, optimized: false };
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Image optimization is unavailable in this browser.");
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve, reject) => {
+        canvas.toBlob((result) => result ? resolve(result) : reject(new Error("Could not optimize this image.")), "image/webp", 0.82);
+      });
+      if (blob.type !== "image/webp" || blob.size >= file.size) return { file, optimized: false };
+      const name = file.name.replace(/\.[^.]+$/, "") || "image";
+      return { file: new File([blob], `${name}.webp`, { type: "image/webp", lastModified: Date.now() }), optimized: true };
+    } finally {
+      bitmap.close();
+    }
+  }
+
   async function uploadFile(endpoint, file) {
+    let upload = file;
+    let optimized = false;
+    if (endpoint === "/api/admin/upload/image") {
+      const result = await optimizeImage(file);
+      upload = result.file;
+      optimized = result.optimized;
+    }
     const form = new FormData();
-    form.append("file", file);
+    form.append("file", upload);
     const headers = {};
     if (me && me.csrf) headers["X-CSRF-Token"] = me.csrf;
     const response = await fetch(endpoint, { method: "POST", credentials: "same-origin", headers, body: form });
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) location.href = "/login";
     if (!response.ok) throw new Error(data.error || `Upload failed (${response.status})`);
-    return data.path;
+    return { path: data.path, optimized, originalBytes: file.size, uploadedBytes: upload.size };
   }
 
   function addFilePicker(grid, label, accept, endpoint, target) {
@@ -204,22 +269,32 @@
     const name = document.createElement("label");
     name.textContent = label;
     const input = document.createElement("input");
+    input.id = `admin-file-${++nextFieldId}`;
+    name.htmlFor = input.id;
     input.type = "file";
     input.accept = accept;
     input.addEventListener("change", async () => {
       const file = input.files && input.files[0];
       if (!file) return;
       try {
-        target.value = await uploadFile(endpoint, file);
+        const result = await uploadFile(endpoint, file);
+        target.value = result.path;
         target.dispatchEvent(new Event("input", { bubbles: true }));
-        toast("Upload complete");
+        toast(result.optimized
+          ? `Image optimized (${Math.round(result.originalBytes / 1024)} KB → ${Math.round(result.uploadedBytes / 1024)} KB) and uploaded`
+          : "Upload complete");
       } catch (error) {
         toast(error.message, true);
       } finally {
         input.value = "";
       }
     });
-    wrap.append(name, input);
+    const hint = document.createElement("p");
+    hint.className = "admin-help";
+    hint.textContent = endpoint === "/api/admin/upload/image"
+      ? "Maximum 4 MB after optimization. Large still images are resized to 1600 px and converted to WebP when smaller; animated GIF, PNG and WebP files keep their original format."
+      : "Maximum file size: 50 MB.";
+    wrap.append(name, input, hint);
     grid.append(wrap);
   }
 
@@ -316,6 +391,7 @@
       "Teams": "teams",
       "Messages": "messages",
       "Organisation & news": "organisation-news",
+      "Audit log": "audit-log",
       "Admin users": "admin-users"
     };
     section.id = ids[title] || "";
@@ -451,6 +527,13 @@
     panel.append(block);
   }
 
+  function readEventPresets() {
+    try {
+      const presets = JSON.parse(localStorage.getItem(PRESETS_KEY) || "[]");
+      return Array.isArray(presets) ? presets.filter((preset) => preset && typeof preset.name === "string" && preset.event && preset.settings) : [];
+    } catch { return []; }
+  }
+
   function renderEvent() {
     const block = card("Event & timing", "Control the countdown and dashboard settings.");
     const title = field("Event title", state.event.title);
@@ -465,6 +548,110 @@
     const orgSeconds = field("Organisation rotation (seconds)", state.settings.orgSeconds, "number");
     const adSeconds = field("Ad rotation (seconds)", state.settings.adSeconds, "number");
     const tickerSeconds = field("Message rotation (seconds)", state.settings.tickerSeconds, "number");
+    const presets = readEventPresets();
+    const preset = selectField("Event preset (saved in this browser)", "", [
+      ["", "Choose a saved preset"],
+      ...presets.map((saved, index) => [String(index), saved.name])
+    ]);
+    const refreshPresetOptions = (selectedValue = "") => {
+      preset.input.replaceChildren();
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = "Choose a saved preset";
+      preset.input.append(empty);
+      readEventPresets().forEach((saved, index) => {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = saved.name;
+        preset.input.append(option);
+      });
+      preset.input.value = selectedValue;
+      preset.input.dispatchEvent(new Event("change"));
+    };
+    const presetActions = document.createElement("div");
+    presetActions.className = "row";
+    const savePreset = document.createElement("button");
+    savePreset.type = "button";
+    savePreset.className = "btn";
+    savePreset.textContent = "Save current as preset";
+    const applyPreset = document.createElement("button");
+    applyPreset.type = "button";
+    applyPreset.className = "btn";
+    applyPreset.textContent = "Apply preset";
+    applyPreset.disabled = true;
+    const deletePreset = document.createElement("button");
+    deletePreset.type = "button";
+    deletePreset.className = "btn danger";
+    deletePreset.textContent = "Delete preset";
+    deletePreset.disabled = true;
+    preset.input.addEventListener("change", () => {
+      const selected = preset.input.value !== "";
+      applyPreset.disabled = !selected;
+      deletePreset.disabled = !selected;
+    });
+    const readCurrentPreset = (name) => ({
+      name,
+      event: {
+        title: title.input.value,
+        subtitle: subtitle.input.value,
+        venue: venue.input.value,
+        startsAt: startsAt.input.value ? new Date(startsAt.input.value).toISOString() : state.event.startsAt,
+        logo: logo.input.value
+      },
+      settings: {
+        timezone: timezone.input.value,
+        teamSeconds: teamSeconds.input.value,
+        orgSeconds: orgSeconds.input.value,
+        adSeconds: adSeconds.input.value,
+        tickerSeconds: tickerSeconds.input.value
+      }
+    });
+    savePreset.addEventListener("click", () => {
+      const name = window.prompt("Name this event preset (saved only in this browser):", title.input.value.trim());
+      if (!name || !name.trim()) return;
+      const cleanName = name.trim().slice(0, 50);
+      const next = readEventPresets();
+      const existing = next.findIndex((saved) => saved.name.toLowerCase() === cleanName.toLowerCase());
+      if (existing >= 0 && !window.confirm(`Replace the "${next[existing].name}" preset?`)) return;
+      const saved = readCurrentPreset(cleanName);
+      if (existing >= 0) next[existing] = saved;
+      else next.unshift(saved);
+      try {
+        localStorage.setItem(PRESETS_KEY, JSON.stringify(next.slice(0, 10)));
+        refreshPresetOptions(String(existing >= 0 ? existing : 0));
+        toast("Event preset saved in this browser");
+      } catch (error) { toast(`Could not save event preset: ${error.message}`, true); }
+    });
+    applyPreset.addEventListener("click", () => {
+      const saved = readEventPresets()[Number(preset.input.value)];
+      if (!saved) return;
+      title.input.value = saved.event.title || "";
+      subtitle.input.value = saved.event.subtitle || "";
+      venue.input.value = saved.event.venue || "";
+      startsAt.input.value = localDateTime(saved.event.startsAt);
+      logo.input.value = saved.event.logo || "";
+      logoPreview.update("image", logo.input.value);
+      timezone.input.value = saved.settings.timezone || "Asia/Colombo";
+      teamSeconds.input.value = saved.settings.teamSeconds ?? state.settings.teamSeconds;
+      orgSeconds.input.value = saved.settings.orgSeconds ?? state.settings.orgSeconds;
+      adSeconds.input.value = saved.settings.adSeconds ?? state.settings.adSeconds;
+      tickerSeconds.input.value = saved.settings.tickerSeconds ?? state.settings.tickerSeconds;
+      toast(`Applied preset: ${saved.name}. Save the event to publish it.`);
+    });
+    deletePreset.addEventListener("click", () => {
+      const selected = Number(preset.input.value);
+      const next = readEventPresets();
+      const saved = next[selected];
+      if (!saved || !window.confirm(`Delete the "${saved.name}" preset from this browser?`)) return;
+      next.splice(selected, 1);
+      try {
+        localStorage.setItem(PRESETS_KEY, JSON.stringify(next));
+        refreshPresetOptions();
+        toast("Preset deleted");
+      } catch (error) { toast(`Could not delete event preset: ${error.message}`, true); }
+    });
+    presetActions.append(savePreset, applyPreset, deletePreset);
+    block.append(preset.wrap, presetActions);
     const grid = makeGrid(title, subtitle, venue, startsAt, logo, timezone, teamSeconds, orgSeconds, adSeconds, tickerSeconds);
     addFilePicker(grid, "Upload dashboard logo", "image/png,image/jpeg,image/webp,image/gif", "/api/admin/upload/image", logo.input);
     block.append(grid, logoPreview.box);
@@ -492,7 +679,27 @@
         toast("Saved");
       } catch (error) { toast(error.message, true); }
     });
-    block.append(save);
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "btn danger";
+    reset.textContent = "Restore event & timing defaults";
+    reset.addEventListener("click", async () => {
+      if (!window.confirm("Restore the default event title, subtitle, venue, start time, time zone and rotation timings? This will not change teams, media, stream settings or the uploaded logo.")) return;
+      try {
+        state = await api("PUT", "/api/admin/event/reset", {});
+        title.input.value = state.event.title;
+        subtitle.input.value = state.event.subtitle;
+        venue.input.value = state.event.venue;
+        startsAt.input.value = localDateTime(state.event.startsAt);
+        timezone.input.value = state.settings.timezone;
+        teamSeconds.input.value = state.settings.teamSeconds;
+        orgSeconds.input.value = state.settings.orgSeconds;
+        adSeconds.input.value = state.settings.adSeconds;
+        tickerSeconds.input.value = state.settings.tickerSeconds;
+        toast("Event and timing defaults restored");
+      } catch (error) { toast(error.message, true); }
+    });
+    block.append(save, reset);
     panel.append(block);
   }
 
@@ -527,6 +734,70 @@
       newEditor.hidden = true;
       add.addEventListener("click", () => { newEditor.hidden = !newEditor.hidden; });
       block.append(add, newEditor);
+      if (key === "teams") {
+        const toolbar = document.createElement("div");
+        toolbar.className = "team-bulk-toolbar panel";
+        const selection = document.createElement("div");
+        selection.className = "row";
+        const selectAll = toggle("Select all teams", false);
+        const selectedCount = document.createElement("span");
+        selectedCount.className = "admin-help";
+        selectedCount.setAttribute("aria-live", "polite");
+        const bulkStatus = selectField("Set selected status", "", [
+          ["", "Keep current status"],
+          ["waiting", "Waiting"],
+          ["live", "On track"],
+          ["done", "Finished"]
+        ]);
+        const applyStatus = document.createElement("button");
+        applyStatus.type = "button";
+        applyStatus.className = "btn";
+        applyStatus.textContent = "Apply status";
+        const showSelected = document.createElement("button");
+        showSelected.type = "button";
+        showSelected.className = "btn";
+        showSelected.textContent = "Show selected";
+        const hideSelected = document.createElement("button");
+        hideSelected.type = "button";
+        hideSelected.className = "btn";
+        hideSelected.textContent = "Hide selected";
+        const selectedIds = () => Array.from(block.querySelectorAll(".team-select:checked"), (input) => input.dataset.teamId);
+        const updateSelection = () => {
+          const count = selectedIds().length;
+          selectedCount.textContent = `${count} selected`;
+          const all = block.querySelectorAll(".team-select");
+          selectAll.input.checked = all.length > 0 && count === all.length;
+          selectAll.input.indeterminate = count > 0 && count < all.length;
+          applyStatus.disabled = !count || !bulkStatus.input.value;
+          showSelected.disabled = hideSelected.disabled = !count;
+        };
+        const applyBulk = async (updates) => {
+          const ids = selectedIds();
+          if (!ids.length) return;
+          try {
+            state = await api("PUT", "/api/admin/teams/bulk", { ids, updates });
+            toast(`Updated ${ids.length} team${ids.length === 1 ? "" : "s"}`);
+            renderPanel();
+          } catch (error) { toast(error.message, true); }
+        };
+        selectAll.input.addEventListener("change", () => {
+          block.querySelectorAll(".team-select").forEach((input) => { input.checked = selectAll.input.checked; });
+          updateSelection();
+        });
+        bulkStatus.input.addEventListener("change", updateSelection);
+        applyStatus.addEventListener("click", () => {
+          if (bulkStatus.input.value) applyBulk({ status: bulkStatus.input.value });
+        });
+        showSelected.addEventListener("click", () => applyBulk({ active: true }));
+        hideSelected.addEventListener("click", () => applyBulk({ active: false }));
+        block.addEventListener("change", (event) => {
+          if (event.target.classList.contains("team-select")) updateSelection();
+        });
+        selection.append(selectAll.wrap, selectedCount);
+        toolbar.append(selection, bulkStatus.wrap, applyStatus, showSelected, hideSelected);
+        block.append(toolbar);
+        updateSelection();
+      }
       list.forEach((item) => block.append(createCollectionEditor(key, fields, item)));
       panel.append(block);
     });
@@ -535,6 +806,13 @@
   function createCollectionEditor(key, fields, item) {
     const editor = document.createElement("section");
     editor.className = "panel item";
+    let teamSelection = null;
+    if (key === "teams" && item) {
+      teamSelection = toggle(`Select ${item.name} for bulk changes`, false);
+      teamSelection.input.className = "team-select";
+      teamSelection.input.dataset.teamId = item.id;
+      editor.append(teamSelection.wrap);
+    }
     const grid = document.createElement("div");
     grid.className = "grid";
     const controls = {};
@@ -804,6 +1082,90 @@
     await renderList();
   }
 
+  async function renderAudit() {
+    const block = card("Audit log", "Recent administrator activity. This view shows up to the latest 100 entries.");
+    const refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "btn";
+    refresh.textContent = "Refresh audit log";
+    const content = document.createElement("div");
+    content.className = "audit-table-wrap";
+    block.append(refresh, content);
+    panel.append(block);
+
+    const load = async () => {
+      content.replaceChildren(document.createTextNode("Loading audit entries…"));
+      try {
+        const result = await api("GET", "/api/admin/audit");
+        const entries = Array.isArray(result.entries) ? result.entries : [];
+        content.replaceChildren();
+        if (!entries.length) {
+          content.append(document.createTextNode("No audit entries are available."));
+          return;
+        }
+        const table = document.createElement("table");
+        const caption = document.createElement("caption");
+        caption.textContent = "Most recent administrator activity";
+        const head = document.createElement("thead");
+        const headerRow = document.createElement("tr");
+        ["Time", "Administrator", "Action", "Details"].forEach((label) => {
+          const th = document.createElement("th");
+          th.scope = "col";
+          th.textContent = label;
+          headerRow.append(th);
+        });
+        head.append(headerRow);
+        const body = document.createElement("tbody");
+        entries.forEach((entry) => {
+          const row = document.createElement("tr");
+          const date = new Date(entry.t);
+          const values = [
+            Number.isNaN(date.getTime()) ? String(entry.t || "") : date.toLocaleString(),
+            entry.user || "",
+            entry.action || "",
+            [entry.detail, entry.ip ? `IP: ${entry.ip}` : ""].filter(Boolean).join(" · ")
+          ];
+          values.forEach((value) => {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+          });
+          body.append(row);
+        });
+        table.append(caption, head, body);
+        content.append(table);
+      } catch (error) {
+        content.replaceChildren(document.createTextNode(`Could not load audit entries: ${error.message}`));
+      }
+    };
+    refresh.addEventListener("click", load);
+    await load();
+  }
+
+  function setAdminConnection(connected, changed = false) {
+    const indicator = $("#admin-connection");
+    const updated = lastAdminSyncAt ? new Date(lastAdminSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    indicator.replaceChildren();
+    const dot = document.createElement("i");
+    dot.setAttribute("aria-hidden", "true");
+    indicator.append(dot, document.createTextNode(connected
+      ? `${changed ? "Connected · dashboard changes detected" : "Connected · synced"}${updated ? ` ${updated}` : ""}`
+      : `Offline · retrying${updated ? ` · last sync ${updated}` : ""}`));
+    indicator.classList.toggle("offline", !connected);
+    $("#refresh-panel").hidden = !changed;
+  }
+
+  async function checkAdminConnection() {
+    try {
+      const current = await api("GET", "/api/admin/state");
+      const changed = Number(current.rev) !== Number(state.rev);
+      lastAdminSyncAt = Date.now();
+      setAdminConnection(true, changed);
+    } catch {
+      setAdminConnection(false);
+    }
+  }
+
   function updateEmergencyButton() {
     const button = $("#quick-emergency");
     const config = state && state.emergencyVideo || {};
@@ -837,6 +1199,7 @@
     renderEvent();
     renderCollections();
     renderUsers();
+    renderAudit();
     updateEmergencyButton();
   }
 
@@ -851,6 +1214,20 @@
     who.replaceChildren(document.createTextNode(`Signed in as ${identity}`), document.createElement("br"), access);
     state = await api("GET", "/api/admin/state");
     renderPanel();
+    lastAdminSyncAt = Date.now();
+    setAdminConnection(true);
+    setInterval(checkAdminConnection, 15_000);
+    window.addEventListener("online", checkAdminConnection);
+    $("#refresh-panel").addEventListener("click", async () => {
+      if (!window.confirm("Reload dashboard changes? Unsaved edits in open form fields will be discarded.")) return;
+      try {
+        state = await api("GET", "/api/admin/state");
+        lastAdminSyncAt = Date.now();
+        renderPanel();
+        setAdminConnection(true);
+        toast("Dashboard changes loaded");
+      } catch (error) { toast(error.message, true); }
+    });
     $("#quick-emergency").addEventListener("click", toggleEmergencyVideo);
     $("#logout").addEventListener("click", async () => {
       await api("POST", "/api/auth/logout");

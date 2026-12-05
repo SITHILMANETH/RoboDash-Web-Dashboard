@@ -29,6 +29,8 @@ body { font: 15px/1.45 'Nunito Sans', system-ui, sans-serif; color: var(--text);
 h1, h2, h3 { line-height: 1.15; }
 a { color: var(--cyan); }
 button, input, select, textarea { font: inherit; color: inherit; }
+.skip-link { position: fixed; z-index: 100; top: .6rem; left: .6rem; padding: .65rem 1rem; border-radius: .6rem; background: var(--surface-2); color: var(--text); transform: translateY(-160%); }
+.skip-link:focus { transform: translateY(0); }
 
 /* ---------- login ---------- */
 .login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 1.5rem; }
@@ -71,6 +73,7 @@ select option { background: var(--surface); }
 .btn.danger { color: #ffc2cb; border-color: rgba(255,93,115,.45); }
 .btn.sm { padding: .35rem .7rem; font-size: .85rem; }
 .btn:disabled { opacity: .5; cursor: wait; }
+.btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
 .row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .row.end { justify-content: flex-end; }
 .hint { font-size: .85rem; color: var(--muted); }
@@ -117,6 +120,8 @@ select option { background: var(--surface); }
 .eyebrow { color: var(--cyan); font-size: .68rem; letter-spacing: .16em; font-weight: 700; }
 .live-indicator { display: inline-flex; align-items: center; gap: .5rem; padding: .4rem .7rem; border: 1px solid var(--edge); border-radius: 99px; color: var(--amber); white-space: nowrap; font-size: .78rem; }
 .live-indicator i { width: .5rem; height: .5rem; border-radius: 50%; background: var(--amber); box-shadow: 0 0 .7rem var(--amber); }
+.live-indicator.offline { color: #ffc2cb; }
+.live-indicator.offline i { background: var(--bad); box-shadow: 0 0 .7rem var(--bad); }
 .content { width: min(1280px, 100%); margin: 0 auto; padding: 0; }
 .content > .panel { scroll-margin-top: 5rem; }
 .content > .panel > header { margin-bottom: .15rem; }
@@ -132,6 +137,17 @@ select option { background: var(--surface); }
 .admin-user { display: flex; justify-content: space-between; align-items: center; gap: .8rem; padding: .7rem .85rem; border: 1px solid var(--edge); border-radius: .8rem; background: rgba(0,0,0,.18); }
 .admin-user small { display: block; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
 .admin-help { color: var(--muted); font-size: .84rem; margin-top: .65rem; }
+.team-bulk-toolbar { display: flex; align-items: flex-end; gap: .7rem; flex-wrap: wrap; margin: .8rem 0; padding: .8rem; }
+.team-bulk-toolbar .field { min-width: min(240px, 100%); }
+.team-bulk-toolbar .row { margin-right: auto; }
+.team-bulk-toolbar .admin-help { margin: 0; }
+.team-select { width: 1.1rem; height: 1.1rem; accent-color: var(--cyan); }
+.audit-table-wrap { max-width: 100%; overflow-x: auto; }
+.audit-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; }
+.audit-table-wrap caption { padding: .7rem; color: var(--muted); text-align: left; }
+.audit-table-wrap th, .audit-table-wrap td { padding: .6rem .7rem; border-bottom: 1px solid var(--edge); vertical-align: top; }
+.audit-table-wrap th { color: var(--cyan); white-space: nowrap; }
+.audit-table-wrap td { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .admin-app { padding: .6rem .75rem 3rem; }
   .admin-header { align-items: flex-start; flex-direction: column; }

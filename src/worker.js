@@ -1,6 +1,7 @@
 function defaultState() {
   return {
     rev: 1,
+    auditLog: [],
     event: {
       title: "IET RoboDash V1",
       subtitle: "Inter-University Autonomous Line Following Robot Competition",
@@ -260,6 +261,22 @@ async function saveState(env, accessToken, state) {
   );
   if (!response.ok) throw new Error("Could not save dashboard data in Supabase.");
   return state;
+}
+
+function recordAudit(state, session, action, detail = "") {
+  const entries = Array.isArray(state.auditLog) ? state.auditLog : [];
+  entries.push({
+    t: new Date().toISOString(),
+    user: session.email || session.username || "admin",
+    action,
+    detail: String(detail).slice(0, 200)
+  });
+  state.auditLog = entries.slice(-200);
+}
+
+async function saveAdminState(env, session, state, action, detail = "") {
+  recordAudit(state, session, action, detail);
+  return saveState(env, session.accessToken, state);
 }
 
 function adminState(state, hostname) {
@@ -549,9 +566,25 @@ export default {
       if (path === "/api/admin/state" && method === "GET") {
         return sessionJson(session, adminState(state, url.hostname));
       }
+      if (path === "/api/admin/audit" && method === "GET") {
+        return sessionJson(session, { entries: (state.auditLog || []).slice(-100).reverse() });
+      }
       if (path === "/api/admin/state" && method === "PUT") {
-        const body = await request.json();
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, body), url.hostname));
+        let body;
+        try { body = await request.json(); } catch { return sessionJson(session, { error: "Malformed request." }, 400); }
+        return sessionJson(session, adminState(await saveAdminState(env, session, body, "dashboard_state_updated"), url.hostname));
+      }
+      if (path === "/api/admin/event/reset" && method === "PUT") {
+        state.event = {
+          ...state.event,
+          title: "IET RoboDash V1",
+          subtitle: "Inter-University Autonomous Line Following Robot Competition",
+          venue: "SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara",
+          startsAt: "2026-12-16T08:30:00+05:30"
+        };
+        state.settings = { timezone: "Asia/Colombo", teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8 };
+        const saved = await saveAdminState(env, session, state, "event_and_timing_reset");
+        return sessionJson(session, adminState(saved, url.hostname));
       }
       if (path === "/api/admin/event" && method === "PUT") {
         const body = await request.json();
@@ -568,7 +601,7 @@ export default {
           startsAt: startsAt.toISOString(),
           logo
         };
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, "event_updated"), url.hostname));
       }
       if (path === "/api/admin/settings" && method === "PUT") {
         const body = await request.json();
@@ -585,7 +618,7 @@ export default {
           adSeconds: seconds(body.adSeconds, state.settings.adSeconds),
           tickerSeconds: seconds(body.tickerSeconds, state.settings.tickerSeconds)
         };
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, "settings_updated"), url.hostname));
       }
       if (path === "/api/admin/stream" && method === "PUT") {
         const body = await request.json();
@@ -599,7 +632,7 @@ export default {
           standbyMessage: cleanText(body.standbyMessage, 100) || "Live stream starting soon",
           muted: body.muted !== false
         };
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, "stream_updated"), url.hostname));
       }
       if (path === "/api/admin/emergency-video" && method === "PUT") {
         const body = await request.json();
@@ -615,7 +648,7 @@ export default {
           if (body.enabled && !videoPath) return sessionJson(session, { error: "Upload an MP4 before enabling the emergency override." }, 400);
         }
         state.emergencyVideo = { enabled: body.enabled === true, type, url: type === "youtube" ? videoUrl : "", videoPath };
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, "emergency_video_updated"), url.hostname));
       }
       if (path === "/api/admin/secondary-video" && method === "PUT") {
         const body = await request.json();
@@ -631,7 +664,7 @@ export default {
           if (body.enabled && !videoPath) return sessionJson(session, { error: "Upload an MP4 before enabling the secondary player." }, 400);
         }
         state.secondaryVideo = { enabled: body.enabled === true, type, url: type === "youtube" ? videoUrl : "", videoPath };
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, "secondary_video_updated"), url.hostname));
       }
       if (path === "/api/admin/upload/image" && method === "POST") return uploadMedia(request, env, session, "image");
       if (path === "/api/admin/upload/video" && method === "POST") return uploadMedia(request, env, session, "video");
@@ -646,7 +679,32 @@ export default {
         const ordered = (Array.isArray(body.ids) ? body.ids : []).map((id) => byId.get(String(id))).filter(Boolean);
         for (const item of current) if (!ordered.includes(item)) ordered.push(item);
         state[key] = ordered;
-        return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, `${key}_reordered`), url.hostname));
+      }
+      if (path === "/api/admin/teams/bulk" && method === "PUT") {
+        let body;
+        try { body = await request.json(); } catch { return sessionJson(session, { error: "Malformed request." }, 400); }
+        const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((id) => typeof id === "string" && id.length <= 128))] : [];
+        const updates = body.updates && typeof body.updates === "object" && !Array.isArray(body.updates) ? body.updates : {};
+        const keys = Object.keys(updates);
+        if (!ids.length || ids.length > 200 || ids.length !== (Array.isArray(body.ids) ? body.ids.length : 0)) {
+          return sessionJson(session, { error: "Select between 1 and 200 valid teams." }, 400);
+        }
+        if (!keys.length || keys.some((key) => !["active", "status"].includes(key))) {
+          return sessionJson(session, { error: "Choose a supported bulk team update." }, 400);
+        }
+        if (Object.hasOwn(updates, "active") && typeof updates.active !== "boolean") {
+          return sessionJson(session, { error: "Team visibility must be true or false." }, 400);
+        }
+        if (Object.hasOwn(updates, "status") && !["waiting", "live", "done"].includes(updates.status)) {
+          return sessionJson(session, { error: "Choose a valid team status." }, 400);
+        }
+        const teams = state.teams || [];
+        if (ids.some((id) => !teams.some((team) => team.id === id))) {
+          return sessionJson(session, { error: "One or more selected teams no longer exist." }, 404);
+        }
+        state.teams = teams.map((team) => ids.includes(team.id) ? { ...team, ...updates } : team);
+        return sessionJson(session, adminState(await saveAdminState(env, session, state, "teams_bulk_updated", `${ids.length} teams`), url.hostname));
       }
       const collectionMatch = path.match(/^\/api\/admin\/(ticker|ads|teams|org)(?:\/([^/]+))?$/);
       if (collectionMatch) {
@@ -661,7 +719,7 @@ export default {
           catch (error) { return sessionJson(session, { error: error.message }, 400); }
           item.id = crypto.randomUUID();
           state[key] = [...list, item];
-          return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+          return sessionJson(session, adminState(await saveAdminState(env, session, state, `${key}_created`, item.id), url.hostname));
         }
         const index = list.findIndex((item) => item.id === id);
         if (method === "PUT" && id) {
@@ -671,12 +729,12 @@ export default {
           catch (error) { return sessionJson(session, { error: error.message }, 400); }
           item.id = id;
           state[key] = [...list.slice(0, index), item, ...list.slice(index + 1)];
-          return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+          return sessionJson(session, adminState(await saveAdminState(env, session, state, `${key}_updated`, id), url.hostname));
         }
         if (method === "DELETE" && id) {
           if (index < 0) return sessionJson(session, { error: "Not found." }, 404);
           state[key] = list.filter((item) => item.id !== id);
-          return sessionJson(session, adminState(await saveState(env, session.accessToken, state), url.hostname));
+          return sessionJson(session, adminState(await saveAdminState(env, session, state, `${key}_deleted`, id), url.hostname));
         }
       }
       return sessionJson(session, { error: "Not found." }, 404);

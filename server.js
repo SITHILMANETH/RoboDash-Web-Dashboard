@@ -285,6 +285,11 @@ const fullView = (req) => {
 const log = (req, action, detail) => store.audit(req.session.user.username, ip(req), action, detail);
 
 admin.get('/state', (req, res) => { res.set('Cache-Control', 'no-store'); res.json(fullView(req)); });
+admin.get('/audit', (req, res) => {
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 100)));
+  res.set('Cache-Control', 'no-store');
+  res.json({ entries: store.getAudit(limit) });
+});
 
 admin.get('/users', (req, res) => {
   res.json({ users: store.getUsers().map(({ username, role }) => ({ username, role: role || 'admin' })) });
@@ -329,6 +334,21 @@ admin.delete('/users/:username', (req, res) => {
     };
     destroyNext(0);
   });
+});
+
+admin.put('/event/reset', (req, res) => {
+  store.mutate((s) => {
+    s.event = {
+      ...s.event,
+      title: 'IET RoboDash V1',
+      subtitle: 'Inter-University Autonomous Line Following Robot Competition',
+      venue: 'SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara',
+      startsAt: '2026-12-16T08:30:00+05:30'
+    };
+    s.settings = { timezone: 'Asia/Colombo', teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8 };
+  });
+  log(req, 'event_and_timing_reset');
+  res.json(fullView(req));
 });
 
 admin.put('/event', (req, res) => {
@@ -471,6 +491,24 @@ admin.post('/:col', collection, (req, res) => {
   item.id = store.uid();
   store.mutate((st) => { st[req.col].push(item); });
   log(req, `${req.col}_created`, item.id);
+  res.json(fullView(req));
+});
+
+admin.put('/teams/bulk', (req, res) => {
+  const body = req.body || {};
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((id) => typeof id === 'string' && id.length <= 128))] : [];
+  const updates = body.updates && typeof body.updates === 'object' && !Array.isArray(body.updates) ? body.updates : {};
+  const keys = Object.keys(updates);
+  if (!ids.length || ids.length > 200 || ids.length !== body.ids.length) return fail(res, 400, 'Select between 1 and 200 valid teams.');
+  if (!keys.length || keys.some((key) => !['active', 'status'].includes(key))) return fail(res, 400, 'Choose a supported bulk team update.');
+  if (Object.hasOwn(updates, 'active') && typeof updates.active !== 'boolean') return fail(res, 400, 'Team visibility must be true or false.');
+  if (Object.hasOwn(updates, 'status') && !['waiting', 'live', 'done'].includes(updates.status)) return fail(res, 400, 'Choose a valid team status.');
+  const teams = store.getState().teams;
+  if (ids.some((id) => !teams.some((team) => team.id === id))) return fail(res, 404, 'One or more selected teams no longer exist.');
+  store.mutate((s) => {
+    s.teams = s.teams.map((team) => ids.includes(team.id) ? { ...team, ...updates } : team);
+  });
+  log(req, 'teams_bulk_updated', `${ids.length} teams`);
   res.json(fullView(req));
 });
 
