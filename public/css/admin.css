@@ -141,6 +141,8 @@ select option { background: var(--surface); }
 .team-bulk-toolbar .field { min-width: min(240px, 100%); }
 .team-bulk-toolbar .row { margin-right: auto; }
 .team-bulk-toolbar .admin-help { margin: 0; }
+.team-import { display: grid; gap: .65rem; margin: .8rem 0; }
+.team-import .admin-help { margin: 0; }
 .team-select { width: 1.1rem; height: 1.1rem; accent-color: var(--cyan); }
 .audit-table-wrap { max-width: 100%; overflow-x: auto; }
 .audit-table-wrap table { width: 100%; border-collapse: collapse; text-align: left; }

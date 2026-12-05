@@ -199,6 +199,7 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--cyan); outline-
 .team-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(7,13,24,.96) 28%, rgba(7,13,24,.15) 68%, rgba(7,13,24,.55)); }
 .status { position: absolute; z-index: 3; top: 3rem; right: 1rem; padding: .3rem .8rem; border-radius: 99px; font-size: .7rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; background: rgba(255,255,255,.14); backdrop-filter: blur(8px); }
 .status.live { background: var(--green); color: #07140a; }
+.status.ready { background: var(--amber); color: var(--on-amber); }
 .status.done { background: rgba(255,255,255,.1); color: var(--muted); }
 .team-body { position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; padding: 1.2rem 1.3rem 1.3rem; }
 .team-name { font-size: 2.1rem; font-weight: 800; line-height: 1.05; text-shadow: 0 .2rem 1rem rgba(0,0,0,.6); }
@@ -207,6 +208,8 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--cyan); outline-
 .team-meta .uni { color: var(--cyan); font-weight: 600; }
 .team-robot { margin-top: .6rem; display: flex; align-items: center; gap: .45rem; font-size: .8rem; letter-spacing: .14em; text-transform: uppercase; color: var(--green); font-weight: 700; }
 .team-robot img { width: 3.8rem; height: 1.5rem; object-fit: contain; flex: none; }
+.team-video-link { display: inline-flex; margin-top: .7rem; padding: .38rem .75rem; border: 1px solid rgba(255,255,255,.35); border-radius: 99px; color: var(--text); background: rgba(7,13,24,.55); text-decoration: none; font-size: .82rem; font-weight: 700; }
+.team-video-link:hover, .team-video-link:focus-visible { color: var(--text); background: rgba(37,99,235,.8); }
 .members { margin-top: .7rem; display: flex; flex-wrap: wrap; gap: .4rem; }
 .members span { padding: .25rem .7rem; border-radius: 99px; font-size: .82rem; background: rgba(255,255,255,.1); border: 1px solid var(--edge); }
 .blurb { margin-top: .7rem; font-size: .88rem; color: var(--muted); line-height: 1.35; }

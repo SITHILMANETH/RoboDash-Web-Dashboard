@@ -1,3 +1,6 @@
+import { parseTeamWorkbook } from "../lib/xlsx.mjs";
+import { mapTeamImportRows, mergeImportedTeams } from "../lib/team-import.mjs";
+
 function defaultState() {
   return {
     rev: 1,
@@ -15,6 +18,7 @@ function defaultState() {
       orgSeconds: 10,
       adSeconds: 12,
       tickerSeconds: 8,
+      theme: "dark",
     },
     stream: {
       enabled: true,
@@ -319,6 +323,16 @@ function cleanText(value, max) {
   return String(value || "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max);
 }
 
+function publicImageUrl(value) {
+  const raw = cleanText(value, 1200);
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+  } catch { /* use the same validation error for malformed and unsafe URLs */ }
+  throw new Error("Team photo links must use a public HTTPS URL.");
+}
+
 function mediaPath(value, env, kind) {
   if (!value) return "";
   const path = String(value);
@@ -355,12 +369,17 @@ function makeCollectionItem(key, body, env) {
     const members = (Array.isArray(body.members) ? body.members : String(body.members || "").split("\n"))
       .map((member) => cleanText(member, 50)).filter(Boolean).slice(0, 6);
     const countryCode = cleanText(body.countryCode, 2).toUpperCase();
+    const photoUrl = publicImageUrl(body.photoUrl);
+    const videoId = youtubeVideoId(body.videoUrl);
+    if (body.videoUrl && !videoId) throw new Error("Team video links must be YouTube video URLs.");
     return {
       name, university: cleanText(body.university, 80), country: cleanText(body.country, 40),
       countryCode: /^[A-Z]{2}$/.test(countryCode) ? countryCode : "",
       members, robot: cleanText(body.robot, 50), blurb: cleanText(body.blurb, 180),
       photo: mediaPath(body.photo, env, "image"),
-      status: ["waiting", "live", "done"].includes(body.status) ? body.status : "waiting",
+      photoUrl,
+      videoUrl: videoId ? `https://www.youtube.com/watch?v=${videoId}` : "",
+      status: ["waiting", "ready", "live", "done"].includes(body.status) ? body.status : "waiting",
       active: body.active === true
     };
   }
@@ -376,17 +395,25 @@ function makeCollectionItem(key, body, env) {
   throw new Error("Unknown collection.");
 }
 
-function youtubeVideoReference(raw) {
+function youtubeVideoId(raw) {
   try {
     const url = new URL(String(raw || "").trim());
-    if (url.protocol !== "https:") return false;
+    if (url.protocol !== "https:") return "";
     const host = url.hostname.toLowerCase().replace(/^(www|m)\./, "");
     const segments = url.pathname.split("/").filter(Boolean);
-    const id = host === "youtu.be" ? segments[0] : url.searchParams.get("v") || segments[1];
-    return ["youtube.com", "youtube-nocookie.com", "youtu.be"].includes(host) && /^[A-Za-z0-9_-]{11}$/.test(id || "");
+    if (host === "youtu.be") return /^[A-Za-z0-9_-]{11}$/.test(segments[0] || "") ? segments[0] : "";
+    if (!["youtube.com", "youtube-nocookie.com"].includes(host)) return "";
+    const id = segments[0] === "watch"
+      ? url.searchParams.get("v")
+      : ["live", "embed", "shorts"].includes(segments[0]) ? segments[1] : "";
+    return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? id : "";
   } catch {
-    return false;
+    return "";
   }
+}
+
+function youtubeVideoReference(raw) {
+  return !!youtubeVideoId(raw);
 }
 
 async function uploadMedia(request, env, session, kind) {
@@ -582,7 +609,14 @@ export default {
           venue: "SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara",
           startsAt: "2026-12-16T08:30:00+05:30"
         };
-        state.settings = { timezone: "Asia/Colombo", teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8 };
+        state.settings = {
+          timezone: "Asia/Colombo",
+          teamSeconds: 9,
+          orgSeconds: 10,
+          adSeconds: 12,
+          tickerSeconds: 8,
+          theme: state.settings.theme || "dark"
+        };
         const saved = await saveAdminState(env, session, state, "event_and_timing_reset");
         return sessionJson(session, adminState(saved, url.hostname));
       }
@@ -607,6 +641,9 @@ export default {
         const body = await request.json();
         const timezone = String(body.timezone || "");
         try { new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { return sessionJson(session, { error: "Unknown time zone." }, 400); }
+        if (body.theme !== undefined && !["dark", "light"].includes(body.theme)) {
+          return sessionJson(session, { error: "Theme must be dark or light." }, 400);
+        }
         const seconds = (value, fallback) => {
           const number = Math.round(Number(value));
           return Number.isFinite(number) ? Math.min(60, Math.max(3, number)) : fallback;
@@ -616,7 +653,8 @@ export default {
           teamSeconds: seconds(body.teamSeconds, state.settings.teamSeconds),
           orgSeconds: seconds(body.orgSeconds, state.settings.orgSeconds),
           adSeconds: seconds(body.adSeconds, state.settings.adSeconds),
-          tickerSeconds: seconds(body.tickerSeconds, state.settings.tickerSeconds)
+          tickerSeconds: seconds(body.tickerSeconds, state.settings.tickerSeconds),
+          theme: body.theme === undefined ? state.settings.theme || "dark" : body.theme
         };
         return sessionJson(session, adminState(await saveAdminState(env, session, state, "settings_updated"), url.hostname));
       }
@@ -696,7 +734,7 @@ export default {
         if (Object.hasOwn(updates, "active") && typeof updates.active !== "boolean") {
           return sessionJson(session, { error: "Team visibility must be true or false." }, 400);
         }
-        if (Object.hasOwn(updates, "status") && !["waiting", "live", "done"].includes(updates.status)) {
+        if (Object.hasOwn(updates, "status") && !["waiting", "ready", "live", "done"].includes(updates.status)) {
           return sessionJson(session, { error: "Choose a valid team status." }, 400);
         }
         const teams = state.teams || [];
@@ -705,6 +743,31 @@ export default {
         }
         state.teams = teams.map((team) => ids.includes(team.id) ? { ...team, ...updates } : team);
         return sessionJson(session, adminState(await saveAdminState(env, session, state, "teams_bulk_updated", `${ids.length} teams`), url.hostname));
+      }
+      if (path === "/api/admin/teams/import" && method === "POST") {
+        let form;
+        try { form = await request.formData(); }
+        catch { return sessionJson(session, { error: "Could not read the uploaded workbook." }, 400); }
+        const file = form.get("file");
+        if (!file || typeof file.arrayBuffer !== "function" || !String(file.name || "").toLowerCase().endsWith(".xlsx")) {
+          return sessionJson(session, { error: "Choose an Excel .xlsx workbook." }, 400);
+        }
+        if (!file.size || file.size > 5 * 1024 * 1024) {
+          return sessionJson(session, { error: "Excel workbook must be 5 MB or smaller." }, 400);
+        }
+        let result;
+        try {
+          const rows = mapTeamImportRows(parseTeamWorkbook(new Uint8Array(await file.arrayBuffer())));
+          result = mergeImportedTeams(state.teams || [], rows, (team) => makeCollectionItem("teams", team, env), () => crypto.randomUUID());
+        } catch (error) {
+          return sessionJson(session, { error: error.message }, 400);
+        }
+        state.teams = result.teams;
+        const saved = await saveAdminState(env, session, state, "teams_imported", `created=${result.created}; updated=${result.updated}`);
+        return sessionJson(session, {
+          ...adminState(saved, url.hostname),
+          imported: { created: result.created, updated: result.updated }
+        });
       }
       const collectionMatch = path.match(/^\/api\/admin\/(ticker|ads|teams|org)(?:\/([^/]+))?$/);
       if (collectionMatch) {

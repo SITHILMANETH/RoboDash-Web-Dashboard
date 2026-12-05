@@ -9,6 +9,7 @@ process.env.DATA_DIR = tmp;
 process.env.NODE_ENV = 'development';
 
 const bcrypt = require('bcryptjs');
+const { strToU8, zipSync } = require('fflate');
 const store = require('../lib/store');
 store.saveUsers([{ username: 'tester', hash: bcrypt.hashSync('correct horse battery', 10), role: 'admin' }]);
 
@@ -18,7 +19,39 @@ const { parseStreamUrl } = require('../lib/embed');
 let pass = 0, failed = 0;
 const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); } else { failed++; console.log('  FAIL ' + name); } };
 
+function makeTeamWorkbook(headers, rows) {
+  const allRows = [headers, ...rows];
+  const strings = [...new Set(allRows.flat())];
+  const stringIndex = new Map(strings.map((value, index) => [value, index]));
+  const escapeXml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const columnName = (index) => {
+    let name = '';
+    for (let n = index + 1; n; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + (n - 1) % 26) + name;
+    return name;
+  };
+  const sheetRows = allRows.map((values, rowIndex) => {
+    const cells = values.map((value, columnIndex) =>
+      `<c r="${columnName(columnIndex)}${rowIndex + 1}" t="s"><v>${stringIndex.get(value)}</v></c>`).join('');
+    return `<row r="${rowIndex + 1}">${cells}</row>`;
+  }).join('');
+  const files = {
+    'xl/workbook.xml': `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Teams" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    'xl/sharedStrings.xml': `<sst>${strings.map((value) => `<si><t>${escapeXml(value)}</t></si>`).join('')}</sst>`,
+    'xl/worksheets/sheet1.xml': `<worksheet><sheetData>${sheetRows}</sheetData></worksheet>`
+  };
+  return zipSync(Object.fromEntries(Object.entries(files).map(([name, value]) => [name, strToU8(value)])));
+}
+
 (async () => {
+  const { parseTeamWorkbook } = await import('../lib/xlsx.mjs');
+  const { mapTeamImportRows } = await import('../lib/team-import.mjs');
+  const templatePath = path.join(__dirname, '..', 'public', 'templates', 'team-import-template.xlsx');
+  const templateTeams = mapTeamImportRows(parseTeamWorkbook(new Uint8Array(fs.readFileSync(templatePath))));
+  ok(templateTeams.length === 1 && templateTeams[0].team.status === 'waiting' &&
+    templateTeams[0].team.photoUrl === 'https://example.com/team-photo.jpg',
+  'sample Excel template has valid import headers, links, and status');
+
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   let cookie = '', csrf = '';
@@ -53,6 +86,7 @@ const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); 
     frameAncestors.includes('https://rd.beliwaththa.web.lk') &&
     !frameAncestors.includes('*') &&
     !frameAncestors.includes('https://evil.example'), 'CSP restricts framing to trusted origins');
+  ok((csp.match(/(?:^|;)img-src ([^;]+)/)?.[1] || '').includes('https:'), 'CSP permits HTTPS team photo links');
   ok(x.r.headers.get('x-content-type-options') === 'nosniff', 'nosniff set');
   ok(!x.r.headers.get('x-powered-by'), 'X-Powered-By hidden');
 
@@ -101,17 +135,64 @@ const ok = (cond, name) => { if (cond) { pass++; console.log('  ok   ' + name); 
   const selectedTeamIds = teamResult.data.teams.slice(-2).map((team) => team.id);
   x = await call('PUT', '/api/admin/teams/bulk', { ids: selectedTeamIds, updates: { active: false, status: 'live' } }, H);
   ok(x.r.status === 200 && selectedTeamIds.every((id) => x.data.teams.find((team) => team.id === id && !team.active && team.status === 'live')), 'admin can bulk update team visibility and status');
+  const existingTeamId = teamResult.data.teams.find((team) => team.name === 'Team Alpha').id;
+  const headers = ['Name', 'University', 'CountryCode', 'Members', 'Robot', 'Description', 'Photo URL', 'Video URL', 'Status', 'Active'];
+  const workbook = makeTeamWorkbook(headers, [
+    ['Team Alpha', 'Sample University', 'LK', 'Asha; Nimal', 'Alpha Bot', 'Updated from spreadsheet', 'https://images.example.test/team.png', 'https://youtu.be/dQw4w9WgXcQ', 'Now', 'yes'],
+    ['Imported Team', 'Example Institute', 'US', 'Riley | Sam', 'Import Bot', 'New team row', '', '', 'Be ready', 'true']
+  ]);
+  const importForm = new FormData();
+  importForm.append('file', new Blob([workbook], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'teams.xlsx');
+  x = await call('POST', '/api/admin/teams/import', importForm, H);
+  const importedAlpha = x.data.teams && x.data.teams.find((team) => team.id === existingTeamId);
+  ok(x.r.status === 200 && x.data.imported.created === 1 && x.data.imported.updated === 1 &&
+    x.data.teams.length === 82 && importedAlpha.videoUrl === 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' &&
+    importedAlpha.photoUrl === 'https://images.example.test/team.png' && importedAlpha.members.length === 2 &&
+    importedAlpha.status === 'live' && x.data.teams.find((team) => team.name === 'Imported Team').status === 'ready',
+  'Excel import updates matching teams, adds new teams and accepts HTTPS photo/YouTube links');
+  x = await call('GET', '/api/public/state');
+  ok(x.data.teams.some((team) => team.id === existingTeamId &&
+    team.videoUrl === 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' &&
+    team.photoUrl === 'https://images.example.test/team.png'),
+  'public dashboard receives imported team photo and video links');
+  x = await call('POST', '/api/admin/teams', { name: 'Unsafe photo team', photoUrl: 'http://images.example.test/photo.png' }, H);
+  ok(x.r.status === 400, 'team photo links reject non-HTTPS URLs');
+  const invalidWorkbook = makeTeamWorkbook(headers, [
+    ['Should Not Be Added', 'Example Institute', '', '', '', '', '', 'https://evil.example/watch?v=dQw4w9WgXcQ', 'waiting', 'yes']
+  ]);
+  const invalidImportForm = new FormData();
+  invalidImportForm.append('file', new Blob([invalidWorkbook]), 'invalid.xlsx');
+  x = await call('POST', '/api/admin/teams/import', invalidImportForm, H);
+  ok(x.r.status === 400 && x.data.error.includes('Row 2') && store.getState().teams.length === 82,
+    'invalid Excel rows reject the entire import without partial changes');
+  x = await call('PUT', '/api/admin/teams/bulk', { ids: selectedTeamIds, updates: { status: 'ready' } }, H);
+  ok(x.r.status === 200 && selectedTeamIds.every((id) => x.data.teams.find((team) => team.id === id && team.status === 'ready')),
+    'bulk team status supports Be ready');
   x = await call('PUT', '/api/admin/teams/bulk', { ids: selectedTeamIds, updates: { status: 'invalid' } }, H);
   ok(x.r.status === 400, 'bulk team updates reject invalid status values');
   x = await call('GET', '/api/admin/audit');
   ok(x.data.entries.some((entry) => entry.action === 'teams_bulk_updated'), 'bulk team changes are recorded in the audit log');
+  x = await call('PUT', '/api/admin/settings', {
+    timezone: 'Asia/Colombo', teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8, theme: 'light'
+  }, H);
+  ok(x.r.status === 200 && x.data.settings.theme === 'light', 'admin can set the shared light theme');
+  x = await call('GET', '/api/public/state');
+  ok(x.data.settings.theme === 'light', 'public dashboard receives the shared light theme');
+  x = await call('PUT', '/api/admin/settings', {
+    timezone: 'Asia/Colombo', teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8
+  }, H);
+  ok(x.data.settings.theme === 'light', 'saving timing settings preserves the shared theme');
+  x = await call('PUT', '/api/admin/settings', {
+    timezone: 'Asia/Colombo', teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8, theme: 'neon'
+  }, H);
+  ok(x.r.status === 400, 'unsupported dashboard themes are rejected');
   x = await call('PUT', '/api/admin/event', { title: 'Updated event', subtitle: 'New text', venue: 'Main hall', startsAt: '2026-12-16T03:30:00.000Z', logo: '' }, H);
   ok(x.r.status === 200 && x.data.event.title === 'Updated event', 'admin can update dashboard event text');
   const streamEnabledBeforeReset = x.data.stream.enabled;
   x = await call('PUT', '/api/admin/event/reset', {}, H);
   ok(x.r.status === 200 && x.data.event.title === 'IET RoboDash V1' &&
     x.data.settings.timezone === 'Asia/Colombo' && x.data.settings.teamSeconds === 9 &&
-    x.data.teams.length === 81 && x.data.stream.enabled === streamEnabledBeforeReset,
+    x.data.settings.theme === 'light' && x.data.teams.length === 82 && x.data.stream.enabled === streamEnabledBeforeReset,
   'admin can restore event and timing defaults without resetting teams or stream');
   x = await call('GET', '/api/admin/audit');
   ok(x.data.entries.some((entry) => entry.action === 'event_and_timing_reset'), 'event reset is recorded in the audit log');

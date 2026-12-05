@@ -15,6 +15,8 @@ const multer = require('multer');
 const store = require('./lib/store');
 const { parseStreamUrl, buildEmbed } = require('./lib/embed');
 const V = require('./lib/validate');
+const teamImportModule = import('./lib/team-import.mjs');
+const xlsxModule = import('./lib/xlsx.mjs');
 
 const PROD = process.env.NODE_ENV === 'production';
 const PORT = Number(process.env.PORT || 3000);
@@ -42,7 +44,7 @@ app.use(helmet({
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
-      imgSrc: ["'self'", 'data:'],
+      imgSrc: ["'self'", 'data:', 'https:'],
       mediaSrc: ["'self'"],
       fontSrc: ["'self'"],
       connectSrc: ["'self'"],
@@ -345,7 +347,7 @@ admin.put('/event/reset', (req, res) => {
       venue: 'SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara',
       startsAt: '2026-12-16T08:30:00+05:30'
     };
-    s.settings = { timezone: 'Asia/Colombo', teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8 };
+    s.settings = { timezone: 'Asia/Colombo', teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8, theme: s.settings.theme || 'dark' };
   });
   log(req, 'event_and_timing_reset');
   res.json(fullView(req));
@@ -373,6 +375,7 @@ admin.put('/event', (req, res) => {
 admin.put('/settings', (req, res) => {
   const b = req.body || {};
   if (!V.validTimezone(b.timezone)) return fail(res, 400, 'Unknown time zone (example: Asia/Colombo).');
+  if (b.theme !== undefined && !['dark', 'light'].includes(b.theme)) return fail(res, 400, 'Theme must be dark or light.');
   store.mutate((s) => {
     const o = s.settings;
     s.settings = {
@@ -380,7 +383,8 @@ admin.put('/settings', (req, res) => {
       teamSeconds: V.secs(b.teamSeconds, o.teamSeconds),
       orgSeconds: V.secs(b.orgSeconds, o.orgSeconds),
       adSeconds: V.secs(b.adSeconds, o.adSeconds),
-      tickerSeconds: V.secs(b.tickerSeconds, o.tickerSeconds)
+      tickerSeconds: V.secs(b.tickerSeconds, o.tickerSeconds),
+      theme: b.theme === undefined ? o.theme || 'dark' : b.theme
     };
   });
   log(req, 'settings_updated');
@@ -502,7 +506,7 @@ admin.put('/teams/bulk', (req, res) => {
   if (!ids.length || ids.length > 200 || ids.length !== body.ids.length) return fail(res, 400, 'Select between 1 and 200 valid teams.');
   if (!keys.length || keys.some((key) => !['active', 'status'].includes(key))) return fail(res, 400, 'Choose a supported bulk team update.');
   if (Object.hasOwn(updates, 'active') && typeof updates.active !== 'boolean') return fail(res, 400, 'Team visibility must be true or false.');
-  if (Object.hasOwn(updates, 'status') && !['waiting', 'live', 'done'].includes(updates.status)) return fail(res, 400, 'Choose a valid team status.');
+  if (Object.hasOwn(updates, 'status') && !['waiting', 'ready', 'live', 'done'].includes(updates.status)) return fail(res, 400, 'Choose a valid team status.');
   const teams = store.getState().teams;
   if (ids.some((id) => !teams.some((team) => team.id === id))) return fail(res, 404, 'One or more selected teams no longer exist.');
   store.mutate((s) => {
@@ -554,6 +558,28 @@ admin.delete('/:col/:id', collection, (req, res) => {
 // ---------- uploads ----------
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024, files: 1 } });
 const videoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 50 * 1024 * 1024, files: 1 } });
+const workbookUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+admin.post('/teams/import', rateLimit({ windowMs: 60_000, limit: 10 }), workbookUpload.single('file'), sleepless(async (req, res) => {
+  if (!req.file || !req.file.originalname.toLowerCase().endsWith('.xlsx')) {
+    return fail(res, 400, 'Choose an Excel .xlsx workbook.');
+  }
+  const [{ parseTeamWorkbook }, importHelpers] = await Promise.all([xlsxModule, teamImportModule]);
+  let rows;
+  try {
+    rows = importHelpers.mapTeamImportRows(parseTeamWorkbook(req.file.buffer));
+  } catch (error) {
+    return fail(res, 400, error.message);
+  }
+  let result;
+  try {
+    result = importHelpers.mergeImportedTeams(store.getState().teams, rows, V.COLLECTIONS.teams.make, () => crypto.randomUUID());
+  } catch (error) {
+    return fail(res, 400, error.message);
+  }
+  store.mutate((state) => { state.teams = result.teams; });
+  log(req, 'teams_imported', `created=${result.created}; updated=${result.updated}`);
+  res.json({ ...fullView(req), imported: { created: result.created, updated: result.updated } });
+}));
 // Detect the real type from magic bytes; never trust the filename or the browser's MIME type.
 function sniff(b) {
   if (b.length > 12 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG') return 'png';
@@ -619,7 +645,8 @@ app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'deny', index
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   if (err instanceof multer.MulterError) {
     const message = err.code === 'LIMIT_FILE_SIZE'
-      ? (req.path.includes('upload/video') || req.path.includes('upload/emergency-video') ? 'Video is larger than 50 MB.' : 'Image is larger than 4 MB.')
+      ? (req.path.includes('teams/import') ? 'Excel workbook is larger than 5 MB.'
+        : req.path.includes('upload/video') || req.path.includes('upload/emergency-video') ? 'Video is larger than 50 MB.' : 'Image is larger than 4 MB.')
       : 'Upload failed.';
     return fail(res, 400, message);
   }

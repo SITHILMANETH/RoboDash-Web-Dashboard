@@ -43,7 +43,7 @@
         startsAt: "2026-12-16T08:30:00+05:30",
         logo: ""
       },
-      settings: { timezone: "Asia/Colombo", teamSeconds: 7, orgSeconds: 9, adSeconds: 10, tickerSeconds: 7 },
+      settings: { timezone: "Asia/Colombo", teamSeconds: 7, orgSeconds: 9, adSeconds: 10, tickerSeconds: 7, theme: "dark" },
       stream: { enabled: false, muted: true, url: "", embedUrl: "", title: "RoboDash Live", standbyMessage: "Live Arena Telemetry & Teams Feed" },
       emergencyVideo: { enabled: false, type: "youtube", url: "", embedUrl: "", videoPath: "" },
       secondaryVideo: { enabled: false, type: "youtube", url: "", embedUrl: "", videoPath: "" },
@@ -72,6 +72,7 @@
       sessionStorage.removeItem("rd_live_admin");
       return { ok: true };
     }
+    if (path === "/api/admin/teams/import") throw new Error("Spreadsheet import requires a connected dashboard server.");
     if (path === "/api/admin/audit") return { entries: [] };
     if (path === "/api/admin/users") return [{ id: "static-admin", username: "admin", role: "super_admin" }];
 
@@ -105,7 +106,14 @@
         venue: "SLTMobitel Nebula Institute of Technology (SLTMNIT), Welisara",
         startsAt: "2026-12-16T08:30:00+05:30"
       };
-      st.settings = { timezone: "Asia/Colombo", teamSeconds: 9, orgSeconds: 10, adSeconds: 12, tickerSeconds: 8 };
+      st.settings = {
+        timezone: "Asia/Colombo",
+        teamSeconds: 9,
+        orgSeconds: 10,
+        adSeconds: 12,
+        tickerSeconds: 8,
+        theme: st.settings.theme || "dark"
+      };
       return saveStaticState(st);
     }
     if (path === "/api/admin/teams/bulk" && method === "PUT") {
@@ -135,8 +143,11 @@
     const options = { method, credentials: "same-origin", headers: { Accept: "application/json" } };
     if (me && me.csrf) options.headers["X-CSRF-Token"] = me.csrf;
     if (body !== undefined) {
-      options.headers["Content-Type"] = "application/json";
-      options.body = JSON.stringify(body);
+      if (body instanceof FormData) options.body = body;
+      else {
+        options.headers["Content-Type"] = "application/json";
+        options.body = JSON.stringify(body);
+      }
     }
     const response = await fetch(path, options);
     const ct = response.headers.get("content-type") || "";
@@ -157,6 +168,31 @@
     node.hidden = false;
     clearTimeout(node.timer);
     node.timer = setTimeout(() => { node.hidden = true; }, 3000);
+  }
+
+  function applyTheme() {
+    const light = state && state.settings && state.settings.theme === "light";
+    document.body.classList.toggle("light-mode", !!light);
+    const button = $("#theme-toggle");
+    if (!button) return;
+    button.textContent = light ? "Switch to dark mode" : "Switch to light mode";
+    button.setAttribute("aria-label", `Switch admin panel and dashboard to ${light ? "dark" : "light"} mode`);
+    button.setAttribute("aria-pressed", String(!!light));
+  }
+
+  async function toggleTheme() {
+    const button = $("#theme-toggle");
+    const theme = state.settings.theme === "light" ? "dark" : "light";
+    button.disabled = true;
+    try {
+      state = await api("PUT", "/api/admin/settings", { ...state.settings, theme });
+      applyTheme();
+      toast(`Admin panel and dashboard switched to ${theme} mode`);
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function field(label, value, type = "text") {
@@ -306,6 +342,7 @@
       if (url.origin === location.origin && new RegExp(`^/uploads/[a-f0-9]{32}\\.(${ext})$`, "i").test(url.pathname)) return url.href;
       if (url.protocol === "https:" && /^[a-z0-9-]+\.supabase\.co$/i.test(url.hostname)
         && new RegExp(`^/storage/v1/object/public/dashboard-media/[a-f0-9]{64}\\.(${ext})$`, "i").test(url.pathname)) return url.href;
+      if (kind === "image" && url.protocol === "https:" && !url.username && !url.password) return url.href;
     } catch { return ""; }
     return "";
   }
@@ -710,8 +747,10 @@
         { key: "country", label: "Country" }, { key: "countryCode", label: "Country code" },
         { key: "members", label: "Members (one per line)", type: "area", convert: (value) => Array.isArray(value) ? value.join("\n") : value },
         { key: "robot", label: "Robot" }, { key: "blurb", label: "Description", type: "area" },
-        { key: "photo", label: "Team photo path" },
-        { key: "status", label: "Status", type: "select", choices: [["waiting", "Waiting"], ["live", "Live"], ["done", "Finished"]] }
+        { key: "photo", label: "Uploaded team photo path" },
+        { key: "photoUrl", label: "Public HTTPS photo URL (takes priority over uploaded photo)" },
+        { key: "videoUrl", label: "YouTube team video URL" },
+        { key: "status", label: "Status", type: "select", choices: [["waiting", "Upcoming"], ["ready", "Be ready"], ["live", "Now"], ["done", "Finished"]] }
       ] },
       { key: "ticker", title: "Messages", fields: [{ key: "text", label: "Message", type: "area" }] },
       { key: "org", title: "Organisation & news", fields: [
@@ -735,6 +774,66 @@
       add.addEventListener("click", () => { newEditor.hidden = !newEditor.hidden; });
       block.append(add, newEditor);
       if (key === "teams") {
+        const importPanel = document.createElement("section");
+        importPanel.className = "team-import panel";
+        const importHeading = document.createElement("strong");
+        importHeading.textContent = "Import teams from Excel";
+        const importHelp = document.createElement("p");
+        importHelp.className = "admin-help";
+        importHelp.textContent = [
+          "Upload an .xlsx workbook (up to 5 MB, 200 teams) with columns for Name, University, Country, CountryCode, Members, Robot, Description, Photo URL, Video URL, Status, and Active.",
+          "Status values: Upcoming, Be ready, Now, or Finished.",
+          "Separate members with semicolons or |. Matching name + university updates that team; other teams are added, and omitted teams are kept.",
+          "Any invalid row cancels the entire import."
+        ].join(" ");
+        const importPicker = document.createElement("div");
+        importPicker.className = "field";
+        const importFile = document.createElement("input");
+        importFile.type = "file";
+        importFile.accept = ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        importFile.id = `team-import-file-${++nextFieldId}`;
+        const importLabel = document.createElement("label");
+        importLabel.htmlFor = importFile.id;
+        importLabel.textContent = "Excel workbook (.xlsx)";
+        importPicker.append(importLabel, importFile);
+        const importButton = document.createElement("button");
+        importButton.type = "button";
+        importButton.className = "btn primary";
+        importButton.textContent = "Import spreadsheet";
+        importButton.disabled = true;
+        importFile.addEventListener("change", () => {
+          const file = importFile.files && importFile.files[0];
+          importButton.disabled = !file;
+          if (file && file.size > 5 * 1024 * 1024) {
+            importFile.value = "";
+            importButton.disabled = true;
+            toast("Excel workbook must be 5 MB or smaller.", true);
+          }
+        });
+        importButton.addEventListener("click", async () => {
+          const file = importFile.files && importFile.files[0];
+          if (!file) return;
+          if (!window.confirm(`Import "${file.name}"? Matching teams will be updated, new teams added, and teams not in the file kept. The import is all-or-nothing.`)) return;
+          importButton.disabled = true;
+          try {
+            const form = new FormData();
+            form.append("file", file);
+            const result = await api("POST", "/api/admin/teams/import", form);
+            state = result;
+            const imported = result.imported || { created: 0, updated: 0 };
+            toast(`Imported ${imported.created} new and updated ${imported.updated} team${imported.created + imported.updated === 1 ? "" : "s"}`);
+            renderPanel();
+          } catch (error) {
+            importButton.disabled = false;
+            toast(error.message, true);
+          }
+        });
+        const templateLink = document.createElement("a");
+        templateLink.href = "../templates/team-import-template.xlsx";
+        templateLink.download = "team-import-template.xlsx";
+        templateLink.textContent = "Download sample Excel workbook";
+        importPanel.append(importHeading, importHelp, templateLink, importPicker, importButton);
+        block.append(importPanel);
         const toolbar = document.createElement("div");
         toolbar.className = "team-bulk-toolbar panel";
         const selection = document.createElement("div");
@@ -745,8 +844,9 @@
         selectedCount.setAttribute("aria-live", "polite");
         const bulkStatus = selectField("Set selected status", "", [
           ["", "Keep current status"],
-          ["waiting", "Waiting"],
-          ["live", "On track"],
+          ["waiting", "Upcoming"],
+          ["ready", "Be ready"],
+          ["live", "Now"],
           ["done", "Finished"]
         ]);
         const applyStatus = document.createElement("button");
@@ -825,11 +925,13 @@
           : field(spec.label, value);
       controls[spec.key] = control.input;
       grid.append(control.wrap);
-      if (spec.key === "image" || spec.key === "photo") {
+      if (spec.key === "image" || spec.key === "photo" || spec.key === "photoUrl") {
         const mediaPreview = preview("image", control.input.value);
         control.input.addEventListener("input", () => mediaPreview.update("image", control.input.value));
         grid.append(mediaPreview.box);
-        addFilePicker(grid, `Upload ${spec.key === "photo" ? "team photo" : "image or GIF"}`, "image/png,image/jpeg,image/webp,image/gif", "/api/admin/upload/image", control.input);
+        if (spec.key === "image" || spec.key === "photo") {
+          addFilePicker(grid, `Upload ${spec.key === "photo" ? "team photo" : "image or GIF"}`, "image/png,image/jpeg,image/webp,image/gif", "/api/admin/upload/image", control.input);
+        }
       }
     });
     const enabled = toggle("Show on dashboard", item ? item.active !== false : true);
@@ -1192,6 +1294,7 @@
   }
 
   function renderPanel() {
+    applyTheme();
     panel.replaceChildren();
     renderStream();
     renderEmergencyVideo();
@@ -1213,6 +1316,7 @@
     access.textContent = level;
     who.replaceChildren(document.createTextNode(`Signed in as ${identity}`), document.createElement("br"), access);
     state = await api("GET", "/api/admin/state");
+    if (!state.settings.theme) state.settings.theme = "dark";
     renderPanel();
     lastAdminSyncAt = Date.now();
     setAdminConnection(true);
@@ -1229,6 +1333,7 @@
       } catch (error) { toast(error.message, true); }
     });
     $("#quick-emergency").addEventListener("click", toggleEmergencyVideo);
+    $("#theme-toggle").addEventListener("click", toggleTheme);
     $("#logout").addEventListener("click", async () => {
       await api("POST", "/api/auth/logout");
       location.href = staticMode ? "./login.html" : "/login";

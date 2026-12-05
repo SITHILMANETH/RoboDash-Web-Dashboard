@@ -53,15 +53,34 @@
   /* ---------------- builders ---------------- */
   const countryCode = (cc) => /^[A-Z]{2}$/.test(cc || '') ? cc : '';
   const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  const STATUS = { live: 'On track', waiting: 'Up next', done: 'Finished' };
+  const STATUS = { waiting: 'Upcoming', ready: 'Be ready', live: 'Now', done: 'Finished' };
 
   function img(src) { const i = new Image(); i.alt = ''; i.decoding = 'async'; i.src = src; return i; }
+
+  function safeTeamVideoUrl(value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:') return '';
+      const host = url.hostname.toLowerCase().replace(/^(www|m)\./, '');
+      const segments = url.pathname.split('/').filter(Boolean);
+      if (host === 'youtu.be') {
+        return /^[A-Za-z0-9_-]{11}$/.test(segments[0] || '') ? `https://www.youtube.com/watch?v=${segments[0]}` : '';
+      }
+      if (!['youtube.com', 'youtube-nocookie.com'].includes(host)) return '';
+      const id = segments[0] === 'watch'
+        ? url.searchParams.get('v')
+        : ['live', 'embed', 'shorts'].includes(segments[0]) ? segments[1] : '';
+      if (!/^[A-Za-z0-9_-]{11}$/.test(id || '')) return '';
+      return `https://www.youtube.com/watch?v=${id}`;
+    } catch { return ''; }
+  }
 
   function buildTeam(t) {
     const s = el('article');
     const photo = el('div', 'team-photo');
-    if (t.photo) {
-      const teamPhoto = img(t.photo);
+    const photoSource = t.photoUrl || t.photo;
+    if (photoSource) {
+      const teamPhoto = img(photoSource);
       teamPhoto.alt = `${t.name} team photo`;
       photo.append(teamPhoto);
     } else { photo.classList.add('noimg'); photo.append(el('span', 'initials', initials(t.name))); }
@@ -80,6 +99,14 @@
     }
     if (t.members && t.members.length) { const m = el('div', 'members'); t.members.forEach((n) => m.append(el('span', '', n))); body.append(m); }
     if (t.blurb) body.append(el('p', 'blurb', t.blurb));
+    const videoUrl = safeTeamVideoUrl(t.videoUrl);
+    if (videoUrl) {
+      const videoLink = el('a', 'team-video-link', 'Watch team video');
+      videoLink.href = videoUrl;
+      videoLink.target = '_blank';
+      videoLink.rel = 'noopener noreferrer';
+      body.append(videoLink);
+    }
     s.append(body);
     return s;
   }
@@ -195,7 +222,7 @@
     const tag = $('#tickTag');
     if (live.length) {
       tag.classList.remove('idle');
-      $('#tickTagText').textContent = 'On track: ' + live.map((t) => t.name).join(' · ');
+      $('#tickTagText').textContent = 'Now: ' + live.map((t) => t.name).join(' · ');
     } else { tag.classList.add('idle'); $('#tickTagText').textContent = 'Did you know'; }
 
     const msgs = st.ticker.map((m) => m.text);
@@ -335,6 +362,7 @@
 
   function apply(st) {
     state = st;
+    document.body.classList.toggle('light-mode', st.settings && st.settings.theme === 'light');
     renderEvent(st); renderStream(st); renderSecondaryVideo(st.secondaryVideo);
     teams.set(st.teams, st.settings.teamSeconds);
     org.set(st.org, st.settings.orgSeconds);
@@ -422,7 +450,7 @@
         startsAt: '2026-12-16T08:30:00+05:30',
         logo: '',
       },
-      settings: { timezone: 'Asia/Colombo', teamSeconds: 7, orgSeconds: 9, adSeconds: 10, tickerSeconds: 7 },
+      settings: { timezone: 'Asia/Colombo', teamSeconds: 7, orgSeconds: 9, adSeconds: 10, tickerSeconds: 7, theme: 'dark' },
       stream: { enabled: false, muted: true, embedUrl: '', title: 'RoboDash Live', standbyMessage: 'Live Arena Telemetry & Teams Feed' },
       emergencyVideo: { enabled: false, type: 'youtube', embedUrl: '', videoPath: '' },
       secondaryVideo: { enabled: false, type: 'youtube', embedUrl: '', videoPath: '' },

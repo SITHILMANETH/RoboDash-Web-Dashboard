@@ -16,7 +16,9 @@ A TV-style live dashboard for the RoboDash robotics competition, with a separate
 
 Changes made in the panel appear on open screens as their data refreshes, and screens keep showing the last known content if the network drops. Use the **Admin** link on the public page to open the password-protected control panel.
 
-The admin panel can optimize large still-image uploads (animated GIFs are preserved), bulk-update selected teams, keep up to 10 event presets in the current browser, inspect recent audit activity, and restore event/timing defaults without clearing team or media content. Public screens show the latest successful sync time, retry after transient connection failures, and refresh when they return to the foreground.
+The admin panel can optimize large still-image uploads (animated GIFs are preserved), import up to 200 teams from an Excel workbook, bulk-update selected teams, set the shared Upcoming/Be ready/Now/Finished team status, control the shared light/dark theme, keep up to 10 event presets in the current browser, inspect recent audit activity, and restore event/timing defaults without clearing team or media content. Team imports can include public HTTPS photo links and safe YouTube video links. Public screens show the latest successful sync time, retry after transient connection failures, and refresh when they return to the foreground.
+
+For step-by-step instructions for event administrators, see the [Admin Panel Guide](./docs/admin-guide.md).
 
 ## 1. Run it
 
@@ -89,7 +91,7 @@ Browsers block autoplay *with sound*. The stream therefore starts muted by defau
 | CSRF (another site making your admin click) | `SameSite=Strict` + per-session CSRF token header + `Origin` check on every write |
 | XSS (script injected through a team name, message, etc.) | Public and admin pages only use `textContent`; strict Content-Security-Policy: no inline scripts, no third-party scripts; input is trimmed, control characters stripped and length-limited on the server |
 | Malicious stream link | Link is parsed on the server; only https links on allow-listed platforms are accepted; only the extracted video/channel ID is stored and the embed URL is rebuilt from it. CSP `frame-src` also lists only those players |
-| Malicious upload | 4 MB limit; real type detected from file bytes (PNG/JPG/WEBP/GIF only, **no SVG**); random file name; served with a sandboxing CSP and `nosniff`; image fields only accept paths this server created |
+| Malicious upload | 4 MB image / 50 MB MP4 limits; real type detected from file bytes; **no SVG**; random file name; uploaded media served with a sandboxing CSP and `nosniff`; team photo URLs must use HTTPS |
 | Clickjacking | CSP `frame-ancestors` restricts embedding to the dashboard itself, configured RoboDash domains and localhost development origins |
 | Brute-force / flooding | Rate limits on login, admin API, public API and the live-update connection; request body capped at 20 KB |
 | Information leaks | No stack traces to the browser, `X-Powered-By` removed, public API contains only on-screen content, data folder created `0700`, files `0600` |
